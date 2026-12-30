@@ -10,7 +10,7 @@ mod wire;
 pub(crate) use cases::validate_cases;
 use cases::{Case, parse_cases};
 use execution::{Failure, Job, OUTPUT_LIMIT};
-pub use sandbox::build_sandbox;
+pub use sandbox::sandbox_build_command;
 
 fn terminate(child: &mut Child) {
     #[cfg(unix)]

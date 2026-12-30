@@ -21,7 +21,17 @@ fn main() -> io::Result<()> {
             && database.is_none()
             && args.next().is_none()
         {
-            return leetcode_versed_core::build_sandbox();
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::CommandExt;
+                // Preserve the setup PID and terminal group for cancellation.
+                return Err(leetcode_versed_core::sandbox_build_command()?.exec());
+            }
+            #[cfg(not(unix))]
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "Sandbox setup requires a local Docker Unix socket",
+            ));
         }
         if option == "--snapshot" && execution.is_none() && database.is_none() {
             let (Some(source), Some(destination), None) = (args.next(), args.next(), args.next())

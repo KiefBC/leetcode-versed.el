@@ -4,7 +4,7 @@ use super::{Case, Failure, terminate};
 
 use std::env;
 use std::fmt::Write as _;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -24,10 +24,7 @@ fn docker() -> Command {
         .env_clear()
         .env("PATH", env::var_os("PATH").unwrap_or_default());
     #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        command.current_dir("/").process_group(0);
-    }
+    command.current_dir("/");
     command
 }
 
@@ -50,6 +47,8 @@ fn invoke(
         }
     };
     running()?;
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let interactive = input.is_some();
     let mut child = cmd
         .stdin(if input.is_some() {
@@ -171,13 +170,29 @@ fn recipe() -> String {
     spec
 }
 
-/// Build the version-matched image, only at the user's explicit request.
+/// Prepare the version-matched build, only at the user's explicit request.
 /// No local directory is submitted as Docker build context.
 ///
 /// # Errors
-/// Returns an error for nonlocal runtimes, missing Docker, or a failed build.
-pub fn build_sandbox() -> io::Result<()> {
-    let endpoint = local_endpoint(&AtomicBool::new(false)).map_err(|e| io::Error::other(e.1))?;
+/// Refuses remote, unresponsive or incompatible engines and recipe I/O errors.
+pub fn sandbox_build_command() -> io::Result<Command> {
+    let cancel = AtomicBool::new(false);
+    let endpoint = local_endpoint(&cancel).map_err(|e| io::Error::other(e.1))?;
+    let host = format!("--host={endpoint}");
+    // Context inspection alone can succeed with a stale daemon socket.
+    let mut probe = docker();
+    probe.args([&host, "info", "--format", "{{.OSType}} {{.CgroupVersion}}"]);
+    let info = invoke(probe, None, 256, Instant::now() + DISCOVERY, &cancel)
+        .map_err(|e| io::Error::other(e.1))?;
+    if info.trim_ascii() != b"linux 2" {
+        return Err(io::Error::other(
+            "The sandbox requires a local Linux Docker engine with cgroup v2",
+        ));
+    }
+    // An anonymous file supplies stdin across exec without a writer process.
+    let mut input = tempfile::tempfile()?;
+    input.write_all(recipe().as_bytes())?;
+    input.rewind()?;
     let mut command = docker();
     // BuildKit's CLI plugin may be installed under the user's Docker config.
     for key in ["HOME", "DOCKER_CONFIG"] {
@@ -185,21 +200,12 @@ pub fn build_sandbox() -> io::Result<()> {
             command.env(key, value);
         }
     }
-    let mut child = command
-        .arg(format!("--host={endpoint}"))
+    command
+        .arg(host)
         .args(["build", "--tag", IMAGE, "-"])
         .env("DOCKER_BUILDKIT", "1")
-        .stdin(Stdio::piped())
-        .spawn()?;
-    let sent = child
-        .stdin
-        .take()
-        .ok_or_else(|| io::Error::other("No Docker build pipe"))?
-        .write_all(recipe().as_bytes());
-    if !child.wait()?.success() {
-        return Err(io::Error::other("Sandbox image build failed"));
-    }
-    sent
+        .stdin(input);
+    Ok(command)
 }
 
 fn bind_request(

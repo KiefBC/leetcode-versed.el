@@ -315,22 +315,30 @@ fn untrusted_or_incompatible_image_is_rejected_before_run() {
 fn sandbox_image_build_is_explicit_and_never_sends_a_local_directory() {
     let dir = tempfile::tempdir().expect("scratch");
     let recipe = dir.path().join("Dockerfile");
+    let builder = dir.path().join("builder");
     script(
         dir.path(),
         "docker",
         &format!(
-            "echo \"$@\" > '{}'\n/bin/cat > '{}'",
+            r#"if [ "$2" = info ]; then echo 'linux 2'; exit 0; fi
+echo "$$" > '{}'
+echo "$@" > '{}'
+/bin/cat > '{}'"#,
+            builder.display(),
             dir.path().join("args").display(),
             recipe.display()
         ),
     );
-    let result = binary()
+    let client = binary()
         .arg("--build-sandbox")
         .env_clear()
         .env("DOCKER_HOST", "unix:///synthetic.sock")
         .env("PATH", dir.path())
-        .output()
+        .stderr(Stdio::piped())
+        .spawn()
         .expect("build");
+    let pid = client.id();
+    let result = client.wait_with_output().expect("finish build");
     assert!(
         result.status.success(),
         "{}",
@@ -347,6 +355,49 @@ fn sandbox_image_build_is_explicit_and_never_sends_a_local_directory() {
     assert!(!dockerfile.contains("practice.sqlite3"));
     assert!(!dockerfile.contains("COPY ."));
     assert!(!dockerfile.contains("/Users/"));
+    // Emacs can stop the actual build client without an orphaned wrapper.
+    assert_eq!(
+        std::fs::read_to_string(builder).expect("build PID").trim(),
+        pid.to_string()
+    );
+}
+
+#[test]
+fn sandbox_image_build_checks_the_pinned_local_engine_before_sending_the_recipe() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let started = dir.path().join("started");
+    for (reply, message) in [
+        ("echo 'linux 1'", "cgroup v2"),
+        ("echo 'windows 2'", "Linux"),
+        ("exit 1", "Cannot reach local Docker"),
+        ("exec /bin/sleep 15", "timed out"),
+    ] {
+        script(
+            dir.path(),
+            "docker",
+            &format!(
+                r#"if [ "$1" = --host=unix:///synthetic.sock ] && [ "$2" = info ]; then
+    {reply}
+    exit 0
+fi
+echo called > '{}'"#,
+                started.display()
+            ),
+        );
+        let start = Instant::now();
+        let output = binary()
+            .arg("--build-sandbox")
+            .env_clear()
+            .env("DOCKER_HOST", "unix:///synthetic.sock")
+            .env("PATH", dir.path())
+            .output()
+            .expect("probe");
+        assert!(!started.exists(), "started build after {reply}");
+        assert!(!output.status.success());
+        let reason = String::from_utf8_lossy(&output.stderr);
+        assert!(reason.contains(message), "{reason}");
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
 }
 
 #[test]

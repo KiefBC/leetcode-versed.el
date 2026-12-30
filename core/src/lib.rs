@@ -10,7 +10,7 @@ mod runner;
 mod sessions;
 mod snapshot;
 
-pub use runner::build_sandbox;
+pub use runner::sandbox_build_command;
 pub use snapshot::copy_verified as copy_snapshot;
 
 use std::path::PathBuf;
