@@ -7,20 +7,15 @@
 (require 'versed-release-smoke)
 (require 'leetcode-versed-practice)
 
-(ert-deftest versed-sandbox-installed-workflow ()
-  "Compile a real draft through the installed UI with no host toolchain."
+(defun versed-sandbox--exercise (language extension marker code)
+  "Open LANGUAGE draft with EXTENSION, verify MARKER and exercise CODE."
   (versed-release-smoke--with-session
     (should (eq leetcode-versed-execution-mode 'sandbox))
     (should (executable-find "docker"))
-    (should-not (executable-find "rustc"))
-    (let* ((file (expand-file-name "solutions/profile-local/two-sum.rs" temp-root))
-           (code (concat "impl Solution {\n"
-                         "    pub fn two_sum(a: Vec<i32>, target: i32) -> Vec<i32> {\n"
-                         "        for i in 0..a.len() { for j in i+1..a.len() {\n"
-                         "            if a[i]+a[j] == target { return vec![i as i32, j as i32]; }\n"
-                         "        }}\n"
-                         "        vec![]\n"
-                         "    }\n}\n"))
+    (dolist (program '("rustc" "go" "python3"))
+      (should-not (executable-find program)))
+    (let* ((file (expand-file-name (concat "solutions/profile-local/two-sum." extension)
+                                    temp-root))
            (kill-ring nil)
            (kill-ring-yank-pointer nil)
            copied prompts events opened
@@ -33,9 +28,9 @@
                    (should (string-search "Docker sandbox" prompt))
                    (push prompt prompts)
                    t)))
-        (leetcode-versed "rust" "two-sum")
+        (leetcode-versed language "two-sum")
         (with-current-buffer (versed-release-smoke--wait-file file)
-          (should (string-search "fn two_sum" (buffer-string)))
+          (should (string-search marker (buffer-string)))
           (erase-buffer)
           (insert code)
           (dolist (binding '("C-c C-t" "C-c C-s"))
@@ -67,6 +62,39 @@
           (should (equal opened '("https://leetcode.com/problems/two-sum/"))))
         (with-current-buffer (find-buffer-visiting file)
           (set-buffer-modified-p nil))))))
+
+(ert-deftest versed-sandbox-installed-workflow-rust ()
+  (versed-sandbox--exercise
+   "rust" "rs" "fn two_sum"
+   (concat "impl Solution {\n"
+           "    pub fn two_sum(a: Vec<i32>, target: i32) -> Vec<i32> {\n"
+           "        for i in 0..a.len() { for j in i+1..a.len() {\n"
+           "            if a[i]+a[j] == target { return vec![i as i32, j as i32]; }\n"
+           "        }}\n"
+           "        vec![]\n"
+           "    }\n}\n")))
+
+(ert-deftest versed-sandbox-installed-workflow-python ()
+  (versed-sandbox--exercise
+   "python3" "py" "def twoSum"
+   (concat "class Solution:\n"
+           "    def twoSum(self, nums: List[int], target: int) -> List[int]:\n"
+           "        seen = {}\n"
+           "        for i, n in enumerate(nums):\n"
+           "            if target - n in seen:\n"
+           "                return [seen[target - n], i]\n"
+           "            seen[n] = i\n")))
+
+(ert-deftest versed-sandbox-installed-workflow-go ()
+  (versed-sandbox--exercise
+   "golang" "go" "func twoSum"
+   (concat "func twoSum(nums []int, target int) []int {\n"
+           "    seen := make(map[int]int)\n"
+           "    for i, n := range nums {\n"
+           "        if j, ok := seen[target-n]; ok { return []int{j,i} }\n"
+           "        seen[n] = i\n"
+           "    }\n"
+           "    return nil\n}\n")))
 
 (provide 'versed-sandbox)
 ;;; versed-sandbox.el ends here

@@ -26,7 +26,8 @@
     leetcode-versed-reminder-mode leetcode-versed-note
     leetcode-versed-org-links-mode leetcode-versed-switch-profile
     leetcode-versed-backup leetcode-versed-restore
-    leetcode-versed-copy-solution leetcode-versed-build-sandbox
+    leetcode-versed-copy-solution leetcode-versed-build-sandbox leetcode-versed-check-suite
+    leetcode-versed-edit-linked-draft
     leetcode-versed-enable-legacy-aliases
     leetcode-versed-disable-legacy-aliases)
   "Commands expected to be autoloaded by the `leetcode-versed' package.")

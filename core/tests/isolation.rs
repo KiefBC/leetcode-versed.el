@@ -568,3 +568,36 @@ esac"#,
     );
     assert!(!log.exists());
 }
+
+#[test]
+#[ignore = "requires local Docker. Run make test-sandbox"]
+fn docker_stalled_compilation_expires_without_credit_or_leftover_workers() {
+    let before = docker_ids();
+    let mut client = Client::new(&mut binary());
+    assert_eq!(client.initialize()["executionMode"], "sandbox");
+    // A controlled compile-time loop never reaches the solution executable.
+    let source = r"
+#[allow(long_running_const_eval)]
+const WAIT: i32 = loop {};
+impl Solution {
+    fn two_sum(_: Vec<i32>, _: i32) -> Vec<i32> { vec![WAIT, 1] }
+}";
+    let started = Instant::now();
+    client.request(
+        "attempt.start",
+        &json!({
+            "attemptId": "example", "operation": "submit", "language": "rust",
+            "slug": "two-sum", "code":source
+        }),
+    );
+    let result = client.result();
+    assert_eq!(result["verdict"], "timeout", "{result}");
+    assert_eq!(result["progress"]["solved"], false);
+    assert!(started.elapsed() < Duration::from_secs(38));
+    wait_for("stalled compiler cleanup", || {
+        docker_ids()
+            .iter()
+            .all(|id| before.contains(id))
+            .then_some(())
+    });
+}

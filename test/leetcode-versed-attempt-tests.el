@@ -121,7 +121,7 @@
     (funcall poll)
     (respond "finished" :verdict "accepted" :progress '(:solved t :submissions 1 :runs 1))
     (respond "finished" :verdict "accepted")
-    (should (string-search "Solved · 1 submission · 1 run\n" (displayed)))
+    (should (string-search "Solved · 1 suite check · 1 run\n" (displayed)))
     (leetcode-versed-status)
     (respond "finished" :verdict "accepted")
     (should (= (length events) 1))

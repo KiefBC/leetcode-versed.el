@@ -49,10 +49,13 @@
 
 (defun versed-release-smoke--wait-file (file)
   "Wait until the selected window visits FILE with no pending request."
-  (versed-release-smoke--wait
-   (lambda ()
-     (and (not (frame-parameter nil 'leetcode-versed-request))
-          (equal (buffer-file-name (window-buffer)) file))))
+  ;; Doom can canonicalize /var to /private/var before the first save.
+  (let ((target (file-truename file)))
+    (versed-release-smoke--wait
+     (lambda ()
+       (when-let* ((visited (buffer-file-name (window-buffer))))
+         (and (not (frame-parameter nil 'leetcode-versed-request))
+              (equal (file-truename visited) target))))))
   (window-buffer))
 
 (defun versed-release-smoke--rpc (method &optional params)
@@ -140,7 +143,7 @@
                                        (string-search "h  Recent attempts" text))))
             (dolist (fragment '("LeetCode Versed" "Offline practice" "local" "0 XP"
                                 "r  Resume" "Choose your first problem"
-                                "d  Daily" "Submit today"
+                                "d  Daily" "Check local suite"
                                 "P  Problems" "0/6 complete"
                                 "Q  Quests" "Versed Foundations  ·  0/4 levels"
                                 "No attempts yet."))
@@ -611,6 +614,31 @@
           (should (buffer-narrowed-p))
           (should-not (process-live-p leetcode-versed-rpc--process))
           (set-buffer-modified-p nil))))))
+
+(ert-deftest versed-release-smoke-linked-draft-backup ()
+  "A linked problem has a private saved draft and no tests or progress."
+  (versed-release-smoke--with-session
+    (let* ((copy (expand-file-name "backup" temp-root))
+           (restore (expand-file-name "restored" temp-root))
+           (name "solutions/profile-local/linked.big-countries.sql")
+           (file (expand-file-name name temp-root))
+           (text "SELECT name FROM World;\n"))
+      (leetcode-versed-track-problem "big-countries")
+      (with-current-buffer (versed-release-smoke--wait-mode 'leetcode-versed-learning-mode)
+        (leetcode-versed-edit-linked-draft "sql"))
+      (with-current-buffer (versed-release-smoke--wait-file file)
+        (insert text)
+        (save-buffer)
+        (call-interactively (key-binding (kbd "C-c C-q"))))
+      (kill-buffer (find-buffer-visiting file))
+      (let ((items (plist-get (versed-release-smoke--rpc "learning.get") :items)))
+        (should (eq :false (plist-get (aref items 0) :completed))))
+      (should (zerop (plist-get (versed-release-smoke--rpc "dashboard.get") :xp)))
+      (leetcode-versed-backup copy)
+      (leetcode-versed-restore copy restore)
+      (with-temp-buffer
+        (insert-file-contents (expand-file-name name restore))
+        (should (equal (buffer-string) text))))))
 
 (provide 'versed-release-smoke)
 ;;; versed-release-smoke.el ends here

@@ -486,7 +486,7 @@ fn build_badges(
         (
             "first-solve",
             "First Solve",
-            "Earn your first accepted submission",
+            "Pass your first local suite",
             solved.min(1),
             1,
         ),

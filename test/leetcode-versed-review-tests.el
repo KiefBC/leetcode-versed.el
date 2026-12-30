@@ -42,7 +42,7 @@
                   :recommended (:id 217 :slug "contains-duplicate"
                                 :title "Contains Duplicate" :difficulty "Easy"))]
     :badges [(:id "first-solve" :title "First Solve"
-              :description "Earn your first accepted submission"
+              :description "Pass your first local suite"
               :earned t :progress 1 :target 1)
              (:id "streak-7" :title "Week Warrior"
               :description "Maintain a 7-day accepted streak"

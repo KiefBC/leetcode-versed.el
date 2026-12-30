@@ -52,7 +52,7 @@ Runs, progress lookups and repeat status checks never trigger this hook.")
   "Format the local practice totals in PROGRESS."
   (let ((submits (or (plist-get progress :submissions) 0))
         (runs (or (plist-get progress :runs) 0)))
-    (format "Local · %s · %d submission%s · %d run%s"
+    (format "Local · %s · %d suite check%s · %d run%s"
             (cond ((eq (plist-get progress :solved) t) "Solved")
                   ((eq (plist-get progress :manual) t) "Manually marked")
                   (t "Unsolved"))
@@ -108,7 +108,7 @@ Runs, progress lookups and repeat status checks never trigger this hook.")
           (insert (propertize label 'face 'bold)
                   (format " · Local %s · %s"
                           (if (equal (leetcode-versed--attempt-operation attempt) "submit")
-                              "submission" "run")
+                              "suite check" "run")
                           (leetcode-versed--attempt-language attempt)))
           (when (> (length cases) 0)
             (insert (format " · %d/%d passed"
@@ -306,6 +306,18 @@ Runs, progress lookups and repeat status checks never trigger this hook.")
   (leetcode-versed--ensure-workspace)
   (leetcode-versed--restore-attempt))
 
+(defvar-local leetcode-versed--linked-draft nil
+  "Owner of an editable, browser-only problem draft from the Library.")
+
+(defun leetcode-versed--linked-slug ()
+  "Return the current linked problem slug after checking the draft's owner."
+  (when-let* ((owner leetcode-versed--linked-draft))
+    (unless (and (eq (plist-get owner :buffer) (current-buffer))
+                 (equal (plist-get owner :profile) leetcode-versed-profile)
+                 (equal (plist-get owner :file) buffer-file-name))
+      (user-error "Reopen this draft from the current profile's Library"))
+    (plist-get owner :slug)))
+
 (defun leetcode-versed--copy-source ()
   "Return the live solution belonging to this workspace or results pane."
   (if (derived-mode-p 'leetcode-versed-results-mode)
@@ -354,7 +366,9 @@ Runs, progress lookups and repeat status checks never trigger this hook.")
 Include unsaved edits and ignore narrowing, selection and text properties.
 This works without a running core and never opens a URL or submits code."
   (interactive)
-  (let* ((text (leetcode-versed--contents (leetcode-versed--copy-source)))
+  (let* ((linked (leetcode-versed--linked-slug))
+         (source (if linked (current-buffer) (leetcode-versed--copy-source)))
+         (text (leetcode-versed--contents source))
          (bridge (and interprogram-cut-function
                       (or (display-graphic-p)
                           (not (eq interprogram-cut-function 'gui-select-text)))))
@@ -369,8 +383,9 @@ This works without a running core and never opens a URL or submits code."
             (when-let* ((cmd (leetcode-versed--terminal-clipboard)))
               (leetcode-versed--send-clipboard text cmd)))
         (message "Copied %s (%s) for manual paste · C-c C-w opens the problem"
-                 (frame-parameter nil 'leetcode-versed-slug)
-                 (frame-parameter nil 'leetcode-versed-language))
+                 (or linked (frame-parameter nil 'leetcode-versed-slug))
+                 (or (plist-get leetcode-versed--linked-draft :language)
+                     (frame-parameter nil 'leetcode-versed-language)))
       (message "Solution in Emacs kill ring only. Enable clipboard integration for browser paste"))))
 
 (defun leetcode-versed--runner-tool (language)
@@ -457,10 +472,15 @@ This works without a running core and never opens a URL or submits code."
   (interactive)
   (leetcode-versed--start-attempt "run"))
 
-(defun leetcode-versed-submit ()
-  "Judge the current draft against the offline practice suite."
+;;;###autoload
+(defun leetcode-versed-check-suite ()
+  "Check the current draft against the full local suite without any upload."
   (interactive)
   (leetcode-versed--start-attempt "submit"))
+
+;; Keep callers of the original local command working. The wire operation
+;; and stored history use the same name as previous offline previews.
+(defalias 'leetcode-versed-submit #'leetcode-versed-check-suite)
 
 (defun leetcode-versed--recheck (method)
   "Send METHOD for the last local attempt without sending source again."

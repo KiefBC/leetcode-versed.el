@@ -51,14 +51,15 @@
 (defun leetcode-versed-practice--current ()
   "Get the selected problem from the browser or a workspace pane."
   (leetcode-versed-practice--slug
-   (if (derived-mode-p 'leetcode-versed-problems-mode)
-       (progn
-         (leetcode-versed-browse--check-profile)
-         (get-text-property (point) 'versed-id))
-     (if (derived-mode-p 'leetcode-versed-results-mode)
-         (leetcode-versed--copy-source)
-       (leetcode-versed--check-workspace))
-     (frame-parameter nil 'leetcode-versed-slug))))
+   (or (leetcode-versed--linked-slug)
+       (if (derived-mode-p 'leetcode-versed-problems-mode)
+           (progn
+             (leetcode-versed-browse--check-profile)
+             (get-text-property (point) 'versed-id))
+         (if (derived-mode-p 'leetcode-versed-results-mode)
+             (leetcode-versed--copy-source)
+           (leetcode-versed--check-workspace))
+         (frame-parameter nil 'leetcode-versed-slug)))))
 
 ;;;###autoload
 (defun leetcode-versed-open-on-site ()

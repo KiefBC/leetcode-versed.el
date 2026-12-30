@@ -50,6 +50,7 @@
                        ("u" . leetcode-versed-learning-clear-resume)
                        ("a" . leetcode-versed-learning-add)
                        ("+" . leetcode-versed-track-problem)
+                       ("e" . leetcode-versed-edit-linked-draft)
                        ("m" . leetcode-versed-learning-toggle-complete)
                        ("d" . leetcode-versed-learning-remove)
                        ("o" . leetcode-versed-learning-open-url)
@@ -274,7 +275,7 @@ When ALLOW-EMPTY is non-nil, blank input returns the empty string."
     (unless (or (string-empty-p collection) (plist-get item :problemSlug))
       (insert (propertize (concat "  ·  " collection) 'face 'shadow)))
     (when (plist-get item :problemSlug)
-      (insert (propertize "  ·  Manual only, no XP" 'face 'font-lock-type-face)))
+      (insert (propertize "  ·  Manual only, no XP  ·  e Edit draft" 'face 'font-lock-type-face)))
     (when active
       (insert (propertize "  ·  Active" 'face 'font-lock-keyword-face)))
     (insert "\n")
@@ -414,11 +415,94 @@ When ALLOW-EMPTY is non-nil, blank input returns the empty string."
       (let ((slug (match-string 1 url)))
         (and (<= (length slug) 140) (string-match-p "[a-z]" slug) slug)))))
 
+(defconst leetcode-versed-learning--draft-languages
+  (append leetcode-versed--languages '(("sql" "SQL" "sql")))
+  "Editing choices for linked problems. These have no local judge.")
+
+(defun leetcode-versed-learning--no-judge ()
+  "Explain how to test code for a linked problem."
+  (interactive)
+  (user-error "No local tests for linked problems. C-c C-y copies code and C-c C-w opens LeetCode"))
+
+(defun leetcode-versed-learning--back ()
+  "Return to this draft's Library without closing the draft."
+  (interactive)
+  (leetcode-versed--linked-slug)
+  (let ((library (plist-get leetcode-versed--linked-draft :library)))
+    (if (and (buffer-live-p library)
+             (with-current-buffer library
+               (equal leetcode-versed-profile (plist-get leetcode-versed-learning--data :profile))))
+        (switch-to-buffer library)
+      (leetcode-versed-learning))))
+
+(define-minor-mode leetcode-versed-linked-mode
+  "Edit a local draft for manual pasting into a linked problem."
+  :lighter " Versed link" :group 'leetcode-versed
+  :keymap (let ((map (make-sparse-keymap)))
+            (define-key map (kbd "C-c C-y") #'leetcode-versed-copy-solution)
+            (define-key map (kbd "C-c C-w") #'leetcode-versed-open-on-site)
+            (define-key map (kbd "C-c C-l") #'leetcode-versed-edit-linked-draft)
+            (define-key map (kbd "C-c C-q") #'leetcode-versed-learning--back)
+            (define-key map (kbd "C-c C-t") #'leetcode-versed-learning--no-judge)
+            (define-key map (kbd "C-c C-s") #'leetcode-versed-learning--no-judge)
+            map))
+
+(defun leetcode-versed-learning--selected-problem ()
+  "Return the verified slug of the selected Library problem."
+  (leetcode-versed-learning--check-profile)
+  (let* ((item (leetcode-versed-learning--item))
+         (slug (leetcode-versed-learning--problem-slug (plist-get item :url))))
+    (unless (and (derived-mode-p 'leetcode-versed-learning-mode)
+                 slug (equal slug (plist-get item :problemSlug)))
+      (user-error "Select a linked problem or add one with +"))
+    slug))
+
+;;;###autoload
+(defun leetcode-versed-edit-linked-draft (&optional language)
+  "Edit the selected linked problem in LANGUAGE, without downloading any code.
+Start empty, write or paste the site's starter and save with C-x C-s.
+C-c C-y copies the full draft.  Only the website can judge this problem."
+  (interactive)
+  (let* ((profile leetcode-versed-profile)
+         (linked (leetcode-versed--linked-slug))
+         (slug (or linked (leetcode-versed-learning--selected-problem)))
+         (library (if linked (plist-get leetcode-versed--linked-draft :library)
+                    (current-buffer)))
+         (language (or language (completing-read "Draft language: "
+                                                  leetcode-versed-learning--draft-languages
+                                                  nil t nil nil leetcode-versed-language)))
+         (info (assoc language leetcode-versed-learning--draft-languages)))
+    (unless (and info (equal profile leetcode-versed-profile)
+                 (equal slug (or (leetcode-versed--linked-slug)
+                                 (leetcode-versed-learning--selected-problem))))
+      (user-error "Choose a valid draft language from the current Library"))
+    (let* ((base (leetcode-versed--solution-file profile slug (nth 2 info)))
+           ;; Avoid collisions if a linked exercise later joins the bundled catalog.
+           (file (and base (expand-file-name (concat "linked." (file-name-nondirectory base))
+                                            (file-name-directory base))))
+           (name (format "*Versed linked %s · %s · %s*" profile slug language)))
+      (when (and file (or (file-symlink-p file)
+                          (file-symlink-p (directory-file-name (file-name-directory file)))))
+        (user-error "Refusing a symlink in the linked draft path"))
+      (let ((buffer (leetcode-versed--visit-draft name "" language file)))
+        (with-current-buffer buffer
+          (when (or leetcode-versed--draft-owner
+                    (and (not file) buffer-file-name))
+            (user-error "This buffer already belongs to a different draft"))
+          (setq-local leetcode-versed--linked-draft
+                      (list :profile profile :slug slug :language language
+                            :library library :buffer buffer :file buffer-file-name))
+          (leetcode-versed-linked-mode 1)
+          (setq-local header-line-format
+                      (format "  Linked · %s · %s   C-c C-y copy   C-c C-w site   C-c C-l language   C-c C-q Library"
+                              slug (cadr info))))
+        (switch-to-buffer buffer)))))
+
 ;;;###autoload
 (defun leetcode-versed-track-problem (reference)
   "Save a problem link or slug REFERENCE for manual tracking in the Library.
-For problems outside the offline catalog.  Press m to mark or undo
-completion and w to open the link.  No code runs and no XP is awarded."
+For problems outside the offline catalog.  Press e to edit a draft, m to mark
+or undo completion and w to open the link.  No code runs and no XP is awarded."
   (interactive (list (read-string "Track LeetCode problem link or slug: " nil t)))
   (leetcode-versed-learning--check-profile)
   (let* ((case-fold-search nil)

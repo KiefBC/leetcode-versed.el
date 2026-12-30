@@ -63,7 +63,7 @@ save a draft.  Opening an exercise never saves or replaces solution text."
 (defvar leetcode-versed-workspace-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map (kbd "C-c C-t") #'leetcode-versed-run)
-    (define-key map (kbd "C-c C-s") #'leetcode-versed-submit)
+    (define-key map (kbd "C-c C-s") #'leetcode-versed-check-suite)
     (define-key map (kbd "C-c C-k") #'leetcode-versed-cancel)
     (define-key map (kbd "C-c C-r") #'leetcode-versed-status)
     (define-key map (kbd "C-c C-l") #'leetcode-versed-switch-language)
@@ -129,7 +129,8 @@ save a draft.  Opening an exercise never saves or replaces solution text."
 
 (defun leetcode-versed--code-mode (language)
   "Use an available editor mode for LANGUAGE without installing packages."
-  (cond ((equal language "python3") (python-mode))
+  (cond ((equal language "sql") (sql-mode))
+        ((equal language "python3") (python-mode))
         ((and (equal language "golang") (fboundp 'go-mode)) (go-mode))
         ((and (equal language "golang") (fboundp 'go-ts-mode)
               (require 'treesit nil t) (fboundp 'treesit-ready-p)
@@ -166,9 +167,9 @@ save a draft.  Opening an exercise never saves or replaces solution text."
         (make-directory directory t)
         (expand-file-name (concat slug "." suffix) directory)))))
 
-(defun leetcode-versed--draft (name header text &optional language file)
+(defun leetcode-versed--visit-draft (name text language file)
   "Visit FILE or use scratch NAME, seeding only new drafts with TEXT.
-Apply HEADER and optional LANGUAGE without resetting existing edits or point."
+Apply LANGUAGE without resetting existing edits or point."
   (let* ((live (if file (find-buffer-visiting file) (get-buffer name)))
          (exists (and file (or (file-exists-p file) (file-symlink-p file))))
          (enable-local-eval nil)
@@ -184,10 +185,15 @@ Apply HEADER and optional LANGUAGE without resetting existing edits or point."
           (when (and language (re-search-forward "todo!()\\|\\_<pass\\_>\\|panic(\"TODO\")" nil t))
             (goto-char (match-beginning 0)))
           (set-buffer-modified-p nil)))
-      (leetcode-versed-workspace-mode 1)
-      (leetcode-versed--cancel-draft-timer)
-      (setq-local header-line-format header)
       buffer)))
+
+(defun leetcode-versed--draft (name header text &optional language file)
+  "Visit local exercise FILE or scratch NAME with HEADER, TEXT and LANGUAGE."
+  (with-current-buffer (leetcode-versed--visit-draft name text language file)
+    (leetcode-versed-workspace-mode 1)
+    (leetcode-versed--cancel-draft-timer)
+    (setq-local header-line-format header)
+    (current-buffer)))
 
 (defvar-local leetcode-versed--draft-timer nil)
 (defvar-local leetcode-versed--draft-clock nil

@@ -206,7 +206,7 @@ the active quest campaign, and refreshes without hijacking navigation."
          (propertize (format-time-string "%m-%d %H:%M" (plist-get item :updatedAt)) 'face 'shadow)
          "  " (plist-get item :title) (if (< (window-body-width) 70) "\n      " "  ")
          (cadr (assoc (plist-get item :language) leetcode-versed--languages)) "  "
-         (capitalize (plist-get item :operation)) " · "
+         (if (equal (plist-get item :operation) "submit") "Local suite" "Run") " · "
          (propertize (capitalize (string-replace "_" " " status)) 'face face))))))
 
 (defun leetcode-versed-browse--home (data)
@@ -232,7 +232,7 @@ the active quest campaign, and refreshes without hijacking navigation."
      (if (< (window-body-width) 70) "\n                " "  ·  ")
      (if (eq t (plist-get daily :completed))
          (propertize "Completed" 'face 'success)
-       "Submit today"))
+       "Check local suite"))
     (leetcode-versed-browse--item
      'problems #'leetcode-versed-problems (propertize "P  Problems" 'face 'bold)
      (format "   %d/%d complete" (seq-count #'leetcode-versed-browse--done all) (length all)))

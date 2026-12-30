@@ -42,7 +42,7 @@ Return their relative file names in deterministic order."
         (leetcode-versed-backup--check source t)
         (dolist (profile (directory-files source nil "\\`profile-[~a-zA-Z0-9._-]+\\'"))
           (let ((dir (leetcode-versed-backup--check (expand-file-name profile source) t)))
-            (dolist (name (directory-files dir nil "\\`[a-z0-9-]+\\.\\(?:rs\\|go\\|py\\|org\\)\\'"))
+            (dolist (name (directory-files dir nil "\\`\\(?:linked\\.\\)?[a-z0-9-]+\\.\\(?:rs\\|go\\|py\\|sql\\|org\\)\\'"))
               (let* ((path (leetcode-versed-backup--check (expand-file-name name dir)))
                      (relative (concat "solutions/" profile "/" name))
                      (target (expand-file-name relative stage)))

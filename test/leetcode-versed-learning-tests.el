@@ -261,5 +261,67 @@
     (should (string-search "other-profile" (buffer-string)))
     (should-not (string-search "Binary Search Template" (buffer-string)))))
 
+(defconst leetcode-versed-learning-test--linked
+  '(:profile "ui-test"
+    :items [(:id "b" :kind "checkpoint" :title "Binary Search" :problemSlug "binary-search"
+             :url "https://leetcode.com/problems/binary-search/" :collection "Linked problems")]
+    :resume :null))
+
+(ert-deftest leetcode-versed-learning-linked-draft-is-manual-and-profile-bound ()
+  (let* ((leetcode-versed-solution-directory nil)
+         (kill-ring nil) (kill-ring-yank-pointer nil)
+         (payload "class Solution:\n    # café\n    pass\n")
+         pasted
+         (interprogram-cut-function (lambda (text) (push text pasted))))
+    (leetcode-versed-learning-test--with-view leetcode-versed-learning-test--linked
+      (let ((library (current-buffer)) (initial requests))
+        (should (eq (key-binding (kbd "e")) #'leetcode-versed-edit-linked-draft))
+        (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "python3")))
+          (call-interactively (key-binding (kbd "e"))))
+        (with-current-buffer (window-buffer)
+          (should (derived-mode-p 'python-mode))
+          (should (zerop (buffer-size)))
+          (should-not leetcode-versed-workspace-mode)
+          (insert payload)
+          (save-restriction
+            (narrow-to-region 3 4)
+            (call-interactively (key-binding (kbd "C-c C-y"))))
+          (should (equal pasted (list payload)))
+          (should-not opened)
+          (dolist (key '("C-c C-s" "C-c C-t"))
+            (should-error (call-interactively (key-binding (kbd key))) :type 'user-error))
+          (let ((leetcode-versed-profile "different"))
+            (should-error (leetcode-versed-copy-solution) :type 'user-error)
+            (should-error (leetcode-versed-open-on-site) :type 'user-error)
+            (should-error (leetcode-versed-edit-linked-draft "golang") :type 'user-error))
+          (should-not opened)
+          (call-interactively (key-binding (kbd "C-c C-w")))
+          (should (equal opened '("https://leetcode.com/problems/binary-search/")))
+          (leetcode-versed-edit-linked-draft "sql"))
+        (with-current-buffer (window-buffer)
+          (should (derived-mode-p 'sql-mode))
+          (should (zerop (buffer-size)))
+          (insert "select 1")
+          (leetcode-versed-edit-linked-draft "python3"))
+        (with-current-buffer (window-buffer)
+          (should (equal (buffer-string) payload))
+          (should (buffer-modified-p))
+          (call-interactively (key-binding (kbd "C-c C-q"))))
+        (should (eq library (window-buffer)))
+        (should (eq initial requests))
+        (should (= 1 (length pasted)))))))
+
+(ert-deftest leetcode-versed-learning-draft-rejects-nonproblems-and-mismatched-links ()
+  (leetcode-versed-learning-test--with-view leetcode-versed-learning-test--snapshot
+    (should-error (leetcode-versed-edit-linked-draft "rust") :type 'user-error)
+    (should-not opened))
+  (leetcode-versed-learning-test--with-view leetcode-versed-learning-test--linked
+    (should-error (leetcode-versed-edit-linked-draft "../outside") :type 'user-error)
+    (let ((inhibit-read-only t))
+      (put-text-property (point) (1+ (point)) 'leetcode-versed-learning-item
+                         '(:problemSlug "safe" :url "https://leetcode.com/problems/other/")))
+    (should-error (leetcode-versed-edit-linked-draft "rust") :type 'user-error)
+    (should-not opened)))
+
 (provide 'leetcode-versed-learning-tests)
 ;;; leetcode-versed-learning-tests.el ends here
