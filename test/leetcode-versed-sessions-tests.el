@@ -111,6 +111,8 @@
           (dolist (text '("Offline fixtures only"
                           "Local virtual scores only"
                           "Official LeetCode ratings are never affected"
+                          "C-c C-s checks the local suite"
+                          "C-c C-y copies code"
                           "Weekly Contest 400"
                           "Remaining 53:20"
                           "Duration 1h"
@@ -120,6 +122,7 @@
                           "Warmup Mock"
                           "Finished early"))
             (should (string-search text (buffer-string))))
+          (should-not (string-search "Manual submit" (buffer-string)))
           ;; First selectable row is Q1 Two Sum; move to Q2 Group Anagrams and open it.
           (should (eq (key-binding (kbd "RET")) #'leetcode-versed-sessions-open))
           (leetcode-versed-sessions-next)
@@ -135,6 +138,14 @@
           (leetcode-versed-quit)
           (should (equal before (mapcar #'window-edges (window-list)))))))))
 
+(ert-deftest leetcode-versed-sessions-tracking-only-offers-copy-without-checks ()
+  (let ((leetcode-versed-tracking-only t))
+    (leetcode-versed-sessions-test--with-view leetcode-versed-sessions-test--idle-snapshot
+      (should (string-search "Tracking only" (buffer-string)))
+      (should (string-search "C-c C-y copies code" (buffer-string)))
+      (should-not (string-search "C-c C-s" (buffer-string)))
+      (should-not (string-search "local suite checks" (buffer-string))))))
+
 (ert-deftest leetcode-versed-sessions-archived-score-does-not-invent-points ()
   (let ((summary (leetcode-versed-sessions--score-summary
                   '(:solvedCount 1 :totalProblems 2 :points :null :maxPoints :null))))
@@ -145,6 +156,8 @@
 (ert-deftest leetcode-versed-sessions-start-contest-interview-replay-and-finish ()
   (leetcode-versed-sessions-test--with-view leetcode-versed-sessions-test--idle-snapshot
     (should (string-search "No active session" (buffer-string)))
+    (should (string-search "Only local suite checks started during the session count" (buffer-string)))
+    (should-not (string-search "submissions" (buffer-string)))
     (should (eq (key-binding (kbd "w")) #'leetcode-versed-sessions-open-official-contest))
     ;; Start a timed mock interview.
     (leetcode-versed-sessions-start-interview '("two-sum" "valid-parentheses") 45 "Backend Screen")

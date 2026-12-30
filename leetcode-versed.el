@@ -355,7 +355,7 @@ The timer only changes the display.  Scoring uses the core's clock."
                   " · Local execution disabled"
                 "\nC-c C-t  Run edited input locally\nC-c C-s  Check the full local suite")
               "\nC-c C-y  Copy solution for manual paste"
-              "\nC-c C-k  Cancel\nC-c C-r  Check status"
+              (if leetcode-versed-tracking-only "" "\nC-c C-k  Cancel\nC-c C-r  Check status")
               "\nC-c C-l  Switch language\nC-c C-o  Next pane"
               "\nC-c C-b  Quest board\nC-c C-d  Dashboard"
               "\nC-c C-f  Favorite\nC-c C-n  Notes\nC-c C-w  Open on LeetCode"
@@ -409,7 +409,8 @@ The timer only changes the display.  Scoring uses the core's clock."
          (solution (leetcode-versed--draft
                     (format "*Versed %s.%s*" name (nth 2 info))
                     (format "  %s   C-c C-d home   %s   C-c C-o panes"
-                            (cadr info) (if leetcode-versed-tracking-only "Tracking only"
+                            (cadr info) (if leetcode-versed-tracking-only
+                                            "Tracking only   C-c C-y copy   C-c C-w site"
                                           "C-c C-t run   C-c C-s local suite   C-c C-y copy"))
                     (plist-get problem :starterCode) language file))
          (input (leetcode-versed--draft

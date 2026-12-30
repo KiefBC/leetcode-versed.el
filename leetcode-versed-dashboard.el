@@ -194,7 +194,9 @@ the active quest campaign, and refreshes without hijacking navigation."
 (defun leetcode-versed-browse--recent (attempts)
   "Show ATTEMPTS with their language, operation and most recent status."
   (if (seq-empty-p attempts)
-      (insert "      No attempts yet. Try C-c C-t in a draft.\n")
+      (insert (if leetcode-versed-tracking-only
+                  "      No attempts yet. In a draft, C-c C-y copies code for manual paste.\n"
+                "      No attempts yet. Try C-c C-t in a draft.\n"))
     (seq-doseq (item attempts)
       (let* ((status (or (plist-get item :verdict) (plist-get item :state)))
              (face (pcase status
@@ -230,9 +232,9 @@ the active quest campaign, and refreshes without hijacking navigation."
      'daily daily (propertize "d  Daily" 'face 'bold)
      (format "      %s  ·  %s" (plist-get daily :title) (plist-get daily :date))
      (if (< (window-body-width) 70) "\n                " "  ·  ")
-     (if (eq t (plist-get daily :completed))
-         (propertize "Completed" 'face 'success)
-       "Check local suite"))
+     (cond ((eq t (plist-get daily :completed)) (propertize "Completed" 'face 'success))
+           (leetcode-versed-tracking-only "Open draft")
+           (t "Check local suite")))
     (leetcode-versed-browse--item
      'problems #'leetcode-versed-problems (propertize "P  Problems" 'face 'bold)
      (format "   %d/%d complete" (seq-count #'leetcode-versed-browse--done all) (length all)))

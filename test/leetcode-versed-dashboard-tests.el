@@ -138,6 +138,18 @@
       (leetcode-versed-browse-open)
       (should (eq (buffer-local-value 'major-mode (window-buffer)) 'leetcode-versed-problems-mode)))))
 
+(ert-deftest leetcode-versed-dashboard-tracking-only-offers-manual-paste ()
+  (let ((leetcode-versed-tracking-only t))
+    (leetcode-versed-test--with-dashboard
+      (setq snapshot (copy-tree snapshot t))
+      (setf (plist-get snapshot :recent) [])
+      (leetcode-versed)
+      (with-current-buffer (window-buffer)
+        (should (string-search "Open draft" (buffer-string)))
+        (should (string-search "C-c C-y" (buffer-string)))
+        (should-not (string-search "Check local suite" (buffer-string)))
+        (should-not (string-search "C-c C-t" (buffer-string)))))))
+
 (ert-deftest leetcode-versed-dashboard-solution-files ()
   (let* ((dir (make-temp-file "versed-drafts" t))
          (leetcode-versed-solution-directory dir)

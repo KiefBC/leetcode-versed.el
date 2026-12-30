@@ -375,14 +375,19 @@
                            "—"))
                  'face 'shadow)
                 (propertize
-                 "  Official LeetCode ratings are never affected.  Manual submit (C-c C-s) only.\n"
+                 (concat "  Official LeetCode ratings are never affected.\n"
+                         (if leetcode-versed-tracking-only
+                             "  Tracking only. In a draft, C-c C-y copies code for manual paste.\n"
+                           "  In a draft, C-c C-s checks the local suite. C-c C-y copies code.\n"))
                  'face 'shadow))
         (let ((active (plist-get data :active)))
           (if (consp active)
               (leetcode-versed-sessions--render-active active)
             (insert "\n  " (propertize "No active session" 'face 'bold) "\n"
-                    "    Press i to start a timed mock interview or c for a virtual/past contest.\n"
-                    "    Only in-window submissions count (including verdicts arriving later).\n")))
+                    "    Press i to start a timed mock interview or c for a virtual/past contest.\n")
+            (unless leetcode-versed-tracking-only
+              (insert "    Only local suite checks started during the session count.\n"
+                      "    Results still count if they arrive after time runs out.\n"))))
         (leetcode-versed-sessions--render-history (plist-get data :history)))
       (insert (propertize
                (concat "\n  i Mock interview   c Virtual/past contest   R Replay past   f Finish early\n"
