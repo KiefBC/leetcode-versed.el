@@ -231,6 +231,7 @@ fn sandbox_receives_only_data_via_stdin_and_host_grades_the_answers() {
     assert!(!args.contains("scratch"));
     let run = args.lines().find(|s| s.contains("run ")).expect("run");
     for flag in [
+        "--interactive",
         "--read-only",
         "--network=none",
         "--cap-drop=ALL",
@@ -244,6 +245,9 @@ fn sandbox_receives_only_data_via_stdin_and_host_grades_the_answers() {
         "--memory-swap=1g",
         "--tmpfs=/tmp:",
         "--log-driver=none",
+        "--no-healthcheck",
+        "--entrypoint=/usr/bin/timeout",
+        "--signal=KILL 36 /usr/local/bin/versed-worker",
         "--host=unix:///local/synthetic.sock",
         &image_id(),
     ] {
@@ -292,6 +296,7 @@ fn untrusted_or_incompatible_image_is_rejected_before_run() {
             json!({"Labels":{"org.leetcode-versed.worker":"v1"},"Volumes":{"/home":{}}})
         ),
         image().replace("v1", "v0"),
+        image().replace(" linux ", " windows "),
         image().replace(&image_id(), "latest"),
     ] {
         let (result, dir) = test_docker(b"", &image);

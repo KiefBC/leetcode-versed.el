@@ -658,22 +658,16 @@ class Solution:
 
 #[test]
 fn compiler_errors_stay_bounded_compile_error_and_warnings_do_not_consume_quota() {
-    use std::fmt::Write as _;
-
     let cancel = AtomicBool::new(false);
-
-    // 1. Long rustc compile error (> 32 KiB) must remain compile_error, bounded to <= 32 KiB,
-    //    with explicit truncation notice instead of becoming output_limit.
-    let mut many_errors =
-        String::from("impl Solution {\n    fn contains_duplicate(_nums: Vec<i32>) -> bool {\n");
-    for i in 0..300 {
-        let _ = writeln!(many_errors, "        let _v{i}: i32 = \"err_{i}\";");
-    }
-    many_errors.push_str("        false\n    }\n}\n");
+    // Exercise the byte limit directly, without hundreds of separate rustc
+    // diagnostics competing with concurrent builds on small CI runners.
+    let diagnostic = "x".repeat(usize::try_from(OUTPUT_LIMIT).expect("32 KiB fits in usize"));
+    // Keep a short first error so the source location fits before truncation.
+    let long_error = format!("compile_error!(\"first\");\ncompile_error!(\"{diagnostic}\");\n");
     let err_result = run(
         "contains-duplicate",
         "rust",
-        &many_errors,
+        &long_error,
         Some("[1,1]"),
         &cancel,
     );
@@ -729,14 +723,12 @@ fn compiler_errors_stay_bounded_compile_error_and_warnings_do_not_consume_quota(
 
     // 4. Successful compiler warnings (> 32 KiB) must not fail compilation or reduce the 32 KiB
     //    runtime case output quota.
-    let mut noisy_rust = String::from(
-        "impl Solution {\n    fn group_anagrams(strs: Vec<String>) -> Vec<Vec<String>> {\n",
-    );
-    for i in 0..300 {
-        let _ = writeln!(noisy_rust, "        let unused_compiler_warning_{i} = {i};");
-    }
-    noisy_rust.push_str(
-        r"        let mut groups = std::collections::BTreeMap::new();
+    let noisy_rust = r#"#[deprecated(note = "OVERSIZED_WARNING")]
+fn warn() {}
+impl Solution {
+    fn group_anagrams(strs: Vec<String>) -> Vec<Vec<String>> {
+        warn();
+        let mut groups = std::collections::BTreeMap::new();
         for word in strs {
             let mut key = word.as_bytes().to_vec();
             key.sort_unstable();
@@ -745,8 +737,8 @@ fn compiler_errors_stay_bounded_compile_error_and_warnings_do_not_consume_quota(
         groups.into_values().collect()
     }
 }
-",
-    );
+"#
+    .replace("OVERSIZED_WARNING", &diagnostic);
     let exact_input = exact_32kib_group_anagrams_input();
     let warn_result = run(
         "group-anagrams",

@@ -103,6 +103,20 @@ def check_assembly(dist: Path) -> None:
         (fake / package).symlink_to(dist / package)
         manifest.write_text("\n".join(records) + "\n", encoding="ascii")
         assemble(fake)  # Good hash via a symlink.
+        # Each input can have a valid checksum yet ship a different frontend.
+        # Use a distinct target so duplicate-target checks cannot mask this.
+        (fake / package).unlink()
+        (fake / package).write_bytes(b"different Lisp archive")
+        alternate = package.removesuffix(".tar") + "-test-linux-gnu.tar.gz"
+        (fake / bundle).rename(fake / alternate)
+        manifest.write_text(
+            "".join(
+                f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+                for path in (fake / package, fake / alternate)
+            ),
+            encoding="ascii",
+        )
+        assemble(dist, fake)
         assemble(dist, succeeds=True)
         check_preview(output)
         for name in (bundle, package):

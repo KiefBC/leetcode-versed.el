@@ -31,10 +31,17 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends emacs-nox elpa-evil golang-go
           fi
-      - name: Test the source build
+      - name: Install the pinned Rust toolchain
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
-          rustc --version
+          # The runner clears the environment before invoking a compiler.
+          # Give those children the pinned executable without a rustup proxy.
+          compiler=$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" rustc)
+          echo "${compiler%/*}" >> "$GITHUB_PATH"
+      - name: Test the source build
+        run: |
+          test "$(command -v rustc)" = "$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" rustc)"
+          env -i PATH="$PATH" rustc --version
           emacs --version
           python3 --version
           go version
