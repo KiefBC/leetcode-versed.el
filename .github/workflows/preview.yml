@@ -31,21 +31,19 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y --no-install-recommends emacs-nox elpa-evil golang-go
           fi
-      - name: Install the pinned Rust toolchain
-        run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
-          # The runner clears the environment before invoking a compiler.
-          # Give those children the pinned executable without a rustup proxy.
-          compiler=$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" rustc)
-          echo "${compiler%/*}" >> "$GITHUB_PATH"
       - name: Test the source build
         run: |
-          test "$(command -v rustc)" = "$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" rustc)"
-          env -i PATH="$PATH" rustc --version
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
           emacs --version
           python3 --version
           go version
           make lint
+          # Test drafts inherit only PATH. Scope the direct compiler to the
+          # tests so rustup still locates LLVM for macOS release builds.
+          compiler=$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" rustc)
+          export PATH="${compiler%/*}:$PATH"
+          test "$(command -v rustc)" = "$compiler"
+          env -i PATH="$PATH" rustc --version
           make test
       - name: Test with Evil enabled
         if: runner.os == 'Linux'
@@ -54,7 +52,8 @@ jobs:
           evil=$(find "$elpa" -name evil.el -print -quit)
           goto_chg=$(find "$elpa" -name goto-chg.el -print -quit)
           test -n "$evil" && test -n "$goto_chg"
-          make test-evil EVIL_LOAD_PATH="${evil%/*}:${goto_chg%/*}"
+          compiler=$(rustup which --toolchain "$RUSTUP_TOOLCHAIN" rustc)
+          PATH="${compiler%/*}:$PATH" make test-evil EVIL_LOAD_PATH="${evil%/*}:${goto_chg%/*}"
       - name: Verify the packaged installation
         run: VERSED_DIST="$RUNNER_TEMP/verified" make verify-release
       - name: Check reproducible archives
