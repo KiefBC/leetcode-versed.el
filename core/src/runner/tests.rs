@@ -1,11 +1,74 @@
 use super::execution::{
-    COMPILE_TRUNCATION_NOTICE, TIMEOUT, format_compile_error, has_go_package_clause,
+    COMPILE_TRUNCATION_NOTICE, TIMEOUT, format_diagnostic, has_go_package_clause,
 };
 use super::*;
 use std::process::Command;
 use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
+
+const STATUS: &str = "Uid:\t65534 65534 65534 65534
+Gid:\t65534 65534 65534 65534
+Groups:\t65534
+CapEff:\t0000000000000000
+CapBnd:\t0000000000000000
+NoNewPrivs:\t1
+Seccomp:\t2\n";
+const MOUNTS: &str = "overlay / overlay ro,relatime 0 0
+cgroup /sys/fs/cgroup cgroup2 ro,nosuid,nodev,noexec 0 0
+tmpfs /tmp tmpfs rw,nosuid,nodev,relatime,size=393216k 0 0\n";
+
+#[test]
+fn worker_requires_all_user_and_group_ids_and_a_private_cgroup_root() {
+    assert!(limits::isolated(STATUS, "0::/\n", MOUNTS));
+    for key in ["Uid:", "Gid:"] {
+        let expected = format!("{key}\t65534 65534 65534 65534");
+        for field in 0..4 {
+            let mut ids = ["65534"; 4];
+            ids[field] = "0";
+            let status = STATUS.replace(&expected, &format!("{key}\t{}", ids.join(" ")));
+            assert!(!limits::isolated(&status, "0::/", MOUNTS), "{key} {field}");
+        }
+        let incomplete = STATUS.replace(&expected, &format!("{key}\t65534"));
+        assert!(!limits::isolated(&incomplete, "0::/", MOUNTS));
+    }
+    for cgroup in ["", "0::/docker/other", "1:name=systemd:/\n0::/"] {
+        assert!(!limits::isolated(STATUS, cgroup, MOUNTS));
+    }
+    for status in [
+        STATUS.replace("Groups:\t65534", "Groups:\t65534 0"),
+        STATUS.replace("Seccomp:\t2", "Seccomp:\t0"),
+        STATUS.replace("NoNewPrivs:\t1", "NoNewPrivs:\t0"),
+        STATUS.replace("0000000000000000", "0000000000000001"),
+    ] {
+        assert!(!limits::isolated(&status, "0::/", MOUNTS));
+    }
+}
+
+#[test]
+fn worker_refuses_ambiguous_or_inadequate_mounts() {
+    for extra in [
+        "overlay / overlay rw",
+        "tmpfs /tmp tmpfs rw",
+        "cgroup /sys/fs/cgroup cgroup2 rw",
+    ] {
+        for mounts in [format!("{MOUNTS}{extra}\n"), format!("{extra}\n{MOUNTS}")] {
+            assert!(!limits::isolated(STATUS, "0::/", &mounts), "{mounts}");
+        }
+    }
+    for mounts in [
+        MOUNTS.replace("overlay ro", "overlay rw"),
+        MOUNTS.replace("cgroup2 ro", "cgroup2 rw"),
+        MOUNTS.replace("cgroup2", "cgroup"),
+        MOUNTS.replace("393216k", "393217k"),
+        MOUNTS.replace("393216k", "0k"),
+        MOUNTS.replace("nodev", "dev"),
+        MOUNTS.replace("nosuid", "suid"),
+        MOUNTS.replace("/tmp ", "/other "),
+    ] {
+        assert!(!limits::isolated(STATUS, "0::/", &mounts), "{mounts}");
+    }
+}
 
 #[test]
 fn validates_custom_input_before_running_code() {
@@ -84,6 +147,7 @@ fn handles_cancellation_and_timer_expiry() {
     let result = run("two-sum", "rust", "", None, &cancel);
     assert_eq!(result["verdict"], "cancelled");
     let mut job = Job {
+        language: "rust",
         cancel: &AtomicBool::new(false),
         deadline: Instant::now(),
         remaining: OUTPUT_LIMIT,
@@ -98,6 +162,7 @@ fn handles_cancellation_and_timer_expiry() {
 fn stops_a_running_child_before_the_deadline() {
     let cancel = AtomicBool::new(false);
     let mut job = Job {
+        language: "rust",
         cancel: &cancel,
         deadline: Instant::now() + TIMEOUT,
         remaining: OUTPUT_LIMIT,
@@ -398,6 +463,7 @@ fn go_rejects_bad_answers_and_reports_the_original_source_line() {
 #[test]
 fn unavailable_compiler_does_not_become_a_compile_error() {
     let mut job = Job {
+        language: "rust",
         cancel: &AtomicBool::new(false),
         deadline: Instant::now() + TIMEOUT,
         remaining: OUTPUT_LIMIT,
@@ -418,6 +484,7 @@ fn unavailable_compiler_does_not_become_a_compile_error() {
 #[test]
 fn a_real_program_can_exit_127_without_being_reported_missing() {
     let mut job = Job {
+        language: "rust",
         cancel: &AtomicBool::new(false),
         deadline: Instant::now() + TIMEOUT,
         remaining: OUTPUT_LIMIT,
@@ -429,6 +496,44 @@ fn a_real_program_can_exit_127_without_being_reported_missing() {
         job.execute(program, "runtime_error"),
         Err(Failure("runtime_error", diagnostic)) if diagnostic.contains("127")
     ));
+}
+
+#[test]
+fn runtime_diagnostics_and_lossy_utf8_stay_within_the_wire_budget() {
+    if !python_available() {
+        return;
+    }
+    for (body, expected) in [
+        ("os.write(1, b'a'*32768); os._exit(7)", "runtime_error"),
+        ("os.write(1, b'a'*32769); os._exit(7)", "output_limit"),
+        ("os.write(1, b'\\xff'*10923); os._exit(7)", "runtime_error"),
+        // The result file and stdout share the same encoded byte budget.
+        (
+            "import sys; os.write(os.open(sys.argv[1], os.O_WRONLY), b'\\xff'*10923); os._exit(0)",
+            "output_limit",
+        ),
+        ("os.write(1, b'\\xff'*11000); return [0,1]", "output_limit"),
+        ("os.write(1, b'\\xff'*10921); return [0,1]", "accepted"),
+        ("os.write(1, b'\\xff'*10922); return [0,1]", "output_limit"),
+    ] {
+        let code = format!(
+            "import os\nclass Solution:\n    def twoSum(self, nums, target):\n        {body}\n"
+        );
+        let result = run(
+            "two-sum",
+            "python3",
+            &code,
+            Some("[2,7]\n9"),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(result["verdict"], expected, "case {body}");
+        if expected == "runtime_error" {
+            let message = result["message"].as_str().expect("diagnostic");
+            assert!(message.len() as u64 <= OUTPUT_LIMIT);
+            assert!(message.lines().next().is_some_and(|s| s.ends_with('7')));
+            assert!(message.ends_with("(runtime output truncated to 32 KiB)"));
+        }
+    }
 }
 
 #[test]
@@ -785,24 +890,34 @@ fn detects_go_package_clauses_past_comments_and_ignores_commented_out_packages()
 }
 
 #[test]
-fn format_compile_error_bounds_output_at_utf8_boundaries() {
+fn format_diagnostic_bounds_output_at_utf8_boundaries() {
     let limit = usize::try_from(OUTPUT_LIMIT).expect("32 KiB fits in usize");
     let status = Command::new("sh")
         .args(["-c", "exit 1"])
         .status()
         .expect("exit status");
-    let small = format_compile_error(status, b"error: bad syntax\n", false);
+    let small = format_diagnostic(
+        status,
+        b"error: bad syntax\n",
+        false,
+        COMPILE_TRUNCATION_NOTICE,
+    );
     assert_eq!(small, format!("{status}\nerror: bad syntax\n"));
 
     // Multi-byte UTF-8 characters near the 32 KiB boundary must truncate cleanly without panic.
     let utf8_heavy = "é".repeat(20_000);
-    let truncated = format_compile_error(status, &utf8_heavy.as_bytes()[..limit], true);
+    let truncated = format_diagnostic(
+        status,
+        &utf8_heavy.as_bytes()[..limit],
+        true,
+        COMPILE_TRUNCATION_NOTICE,
+    );
     assert!(truncated.len() <= limit);
     assert!(truncated.ends_with(COMPILE_TRUNCATION_NOTICE));
 
     // Even when raw output was not truncated, adding the status line must not exceed 32 KiB.
     let exact_bytes = vec![b'x'; limit - 2];
-    let bounded = format_compile_error(status, &exact_bytes, false);
+    let bounded = format_diagnostic(status, &exact_bytes, false, COMPILE_TRUNCATION_NOTICE);
     assert!(bounded.len() <= limit);
     assert!(bounded.ends_with(COMPILE_TRUNCATION_NOTICE));
 }

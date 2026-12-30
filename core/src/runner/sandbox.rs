@@ -13,6 +13,10 @@ use std::time::{Duration, Instant};
 const LOCAL_ONLY: &str = "Select a local Docker context with a Unix socket and restart Versed";
 const RUNTIME: &str = "Cannot reach local Docker. Start Docker and check the sandbox installation";
 const DISCOVERY: Duration = Duration::from_secs(5);
+// Allow the 36 s worker timer, its 1 s kill grace, and Docker setup/teardown.
+const RUN_LIMIT: Duration = Duration::from_secs(39);
+pub(crate) const ATTEMPT_LIMIT: Duration =
+    Duration::from_secs(DISCOVERY.as_secs() + RUN_LIMIT.as_secs() + 1);
 
 fn unavailable(message: &str) -> Failure {
     Failure("unavailable", message.to_owned())
@@ -95,6 +99,16 @@ fn invoke(
     })();
     match result {
         Ok((status, bytes)) if status.success() => Ok(bytes),
+        Ok((status, _)) if interactive => Err(match status.code() {
+            Some(124) => Failure("timeout", "Sandbox worker exceeded its time limit".into()),
+            // SIGKILL can mean an OOM kill, forced timeout, or external stop.
+            Some(137) => Failure(
+                "runtime_error",
+                "Sandbox worker was killed (exit 137). Check memory use and execution time".into(),
+            ),
+            Some(126 | 127) => unavailable(SETUP),
+            _ => unavailable(RUNTIME),
+        }),
         Ok(_) => Err(unavailable(RUNTIME)),
         Err(failure) => {
             // Dropping the writer signals EOF. Let Docker forward it and reap
@@ -153,6 +167,7 @@ fn recipe() -> String {
     let mut spec = include_str!("Dockerfile.in").to_owned();
     for (name, source) in [
         ("worker.rs", include_str!("worker.rs")),
+        ("limits.rs", include_str!("limits.rs")),
         ("execution.rs", include_str!("execution.rs")),
         ("wire.rs", include_str!("wire.rs")),
         ("main.rs", include_str!("main.rs")),
@@ -285,7 +300,7 @@ fn image_id(bytes: &[u8]) -> Result<&str, Failure> {
         .ok_or_else(|| unavailable(SETUP))?;
     let config: serde_json::Value = serde_json::from_str(raw).map_err(|_| unavailable(SETUP))?;
     if !config["Volumes"].is_null()
-        || config["Labels"]["org.leetcode-versed.worker"] != "v1"
+        || config["Labels"]["org.leetcode-versed.worker"] != "v2"
         || !id.strip_prefix("sha256:").is_some_and(valid_id)
     {
         return Err(unavailable(SETUP));
@@ -300,7 +315,7 @@ pub(super) fn execute(
     cases: &[Case],
     cancel: &AtomicBool,
 ) -> Result<Vec<(String, String)>, Failure> {
-    let now = Instant::now();
+    let discovery_deadline = Instant::now() + DISCOVERY;
     let endpoint = local_endpoint(cancel)?;
     // The user's normal CLI config may automatically inject proxy credentials.
     // Point the CLI at a nonexistent path under a system-owned directory.
@@ -325,7 +340,7 @@ pub(super) fn execute(
         "{{.Id}} {{.Os}} {{json .Config}}",
         IMAGE,
     ]);
-    let image = invoke(inspect, None, 8192, now + DISCOVERY, cancel).map_err(|e| {
+    let image = invoke(inspect, None, 8192, discovery_deadline, cancel).map_err(|e| {
         if e.0 == "unavailable" {
             unavailable(SETUP)
         } else {
@@ -340,6 +355,7 @@ pub(super) fn execute(
         "--interactive",
         "--pull=never",
         "--network=none",
+        "--cgroupns=private",
         "--read-only",
         "--label=org.leetcode-versed.attempt=true",
         "--user=65534:65534",
@@ -357,7 +373,7 @@ pub(super) fn execute(
     .args([
         "--entrypoint=/usr/bin/timeout",
         id,
-        "--signal=KILL",
+        "--kill-after=1",
         "36",
         "/usr/local/bin/versed-worker",
     ]);
@@ -366,7 +382,7 @@ pub(super) fn execute(
         run,
         Some(frame),
         OUTPUT_LIMIT + 1 + 16 * 8,
-        now + Duration::from_secs(39),
+        Instant::now() + RUN_LIMIT,
         cancel,
     );
     decode(&reply?, cases.len())

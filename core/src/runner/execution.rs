@@ -8,9 +8,10 @@ use std::{env, fs, thread};
 
 pub(crate) const OUTPUT_LIMIT: u64 = 32 * 1024;
 pub(super) const COMPILE_TRUNCATION_NOTICE: &str = "\n... (compiler output truncated to 32 KiB)";
+const RUNTIME_TRUNCATION_NOTICE: &str = "\n... (runtime output truncated to 32 KiB)";
 pub(super) const TIMEOUT: Duration = Duration::from_secs(10);
 // A first Go build compiles the standard library. Leave room in the
-// 40-second attempt deadline for a full execution budget afterwards.
+// worker deadline for a full execution budget afterwards.
 const GO_BUILD_TIMEOUT: Duration = Duration::from_secs(25);
 
 pub(super) struct Failure(pub(super) &'static str, pub(super) String);
@@ -23,6 +24,7 @@ impl From<io::Error> for Failure {
 
 pub(super) struct Job<'a, D> {
     pub(super) cancel: &'a AtomicBool,
+    pub(super) language: &'a str,
     pub(super) deadline: Instant,
     pub(super) remaining: u64,
     pub(super) dir: D,
@@ -54,16 +56,25 @@ pub(super) fn has_go_package_clause(code: &str) -> bool {
     })
 }
 
-pub(super) fn format_compile_error(status: ExitStatus, bytes: &[u8], truncated: bool) -> String {
+pub(super) fn format_diagnostic(
+    status: ExitStatus,
+    bytes: &[u8],
+    truncated: bool,
+    notice: &str,
+) -> String {
     let limit = usize::try_from(OUTPUT_LIMIT).unwrap_or(usize::MAX);
     let prefix = format!("{status}\n");
     let output = String::from_utf8_lossy(bytes);
     if !truncated && prefix.len() + output.len() <= limit {
         return format!("{prefix}{output}");
     }
-    let max_body = limit.saturating_sub(prefix.len() + COMPILE_TRUNCATION_NOTICE.len());
+    let max_body = limit.saturating_sub(prefix.len() + notice.len());
     let end = output.floor_char_boundary(max_body.min(output.len()));
-    format!("{prefix}{}{COMPILE_TRUNCATION_NOTICE}", &output[..end])
+    format!("{prefix}{}{notice}", &output[..end])
+}
+
+fn output_limit() -> Failure {
+    Failure("output_limit", "Local output exceeded 32 KiB".into())
 }
 
 #[derive(Clone, Copy)]
@@ -147,6 +158,17 @@ fn prepare_go(path: &std::path::Path, slug: &str, code: &str) -> Result<Command,
 }
 
 impl<'a, D: AsRef<std::path::Path>> Job<'a, D> {
+    // Account for the UTF-8 bytes that actually cross the wire. Lossy
+    // conversion can expand invalid bytes into multi-byte replacement text.
+    fn take_text(&mut self, bytes: &[u8]) -> Result<String, Failure> {
+        let text = String::from_utf8_lossy(bytes);
+        self.remaining = self
+            .remaining
+            .checked_sub(text.len() as u64)
+            .ok_or_else(output_limit)?;
+        Ok(text.into_owned())
+    }
+
     fn check(&self) -> Result<(), Failure> {
         if self.cancel.load(Ordering::Relaxed) {
             Err(Failure("cancelled", "Execution cancelled".into()))
@@ -188,6 +210,13 @@ impl<'a, D: AsRef<std::path::Path>> Job<'a, D> {
             .stdin(Stdio::null())
             .stdout(writer.try_clone()?)
             .stderr(writer);
+        // The worker sets this to its CPU quota. Go also uses it for build
+        // parallelism, which matters on a cold cache under the PID limit.
+        if self.language == "golang"
+            && let Some(limit) = env::var_os("GOMAXPROCS")
+        {
+            cmd.env("GOMAXPROCS", limit);
+        }
         if cmd.get_program() == "go" {
             // Only the compiler needs the Go build cache. Keep the binary's
             // environment minimal and disable module and toolchain downloads.
@@ -234,13 +263,9 @@ impl<'a, D: AsRef<std::path::Path>> Job<'a, D> {
             let captured = reader
                 .join()
                 .map_err(|_| io::Error::other("Output reader failed"))??;
-            if matches!(capture, Capture::Quota) {
-                self.remaining = self
-                    .remaining
-                    .checked_sub(captured.bytes.len() as u64)
-                    .ok_or_else(|| {
-                        Failure("output_limit", "Local output exceeded 32 KiB".into())
-                    })?;
+            // Terminate an overflowing writer before waiting for its exit.
+            if matches!(capture, Capture::Quota) && captured.bytes.len() as u64 > quota {
+                return Err(output_limit());
             }
             loop {
                 self.check()?;
@@ -252,18 +277,16 @@ impl<'a, D: AsRef<std::path::Path>> Job<'a, D> {
         })();
         match outcome {
             Ok((status, captured)) if status.success() => match capture {
-                Capture::Quota => Ok(String::from_utf8_lossy(&captured.bytes).into_owned()),
+                Capture::Quota => self.take_text(&captured.bytes),
                 Capture::BoundedDiagnostics => Ok(String::new()),
             },
             Ok((status, captured)) => {
-                let message = match capture {
-                    Capture::Quota => {
-                        format!("{status}\n{}", String::from_utf8_lossy(&captured.bytes))
-                    }
-                    Capture::BoundedDiagnostics => {
-                        format_compile_error(status, &captured.bytes, captured.truncated)
-                    }
+                let notice = match capture {
+                    Capture::Quota => RUNTIME_TRUNCATION_NOTICE,
+                    Capture::BoundedDiagnostics => COMPILE_TRUNCATION_NOTICE,
                 };
+                let message =
+                    format_diagnostic(status, &captured.bytes, captured.truncated, notice);
                 Err(Failure(failure, message))
             }
             Err(err) => {
@@ -287,9 +310,9 @@ impl<'a, D: AsRef<std::path::Path>> Job<'a, D> {
         Ok(())
     }
 
-    fn prepare(&mut self, slug: &str, language: &str, code: &str) -> Result<(), Failure> {
+    fn prepare(&mut self, slug: &str, code: &str) -> Result<(), Failure> {
         let path = self.dir.as_ref();
-        let compiler = match language {
+        let compiler = match self.language {
             "rust" => {
                 fs::write(path.join("solution.rs"), code)?;
                 fs::write(path.join("main.rs"), include_str!("main.rs"))?;
@@ -322,11 +345,12 @@ impl<'a, D: AsRef<std::path::Path>> Job<'a, D> {
         cancel: &'a AtomicBool,
         dir: D,
         slug: &str,
-        language: &str,
+        language: &'a str,
         code: &str,
     ) -> Result<Self, Failure> {
         let mut job = Self {
             cancel,
+            language,
             deadline: Instant::now()
                 + if language == "golang" {
                     GO_BUILD_TIMEOUT
@@ -336,7 +360,7 @@ impl<'a, D: AsRef<std::path::Path>> Job<'a, D> {
             remaining: OUTPUT_LIMIT,
             dir,
         };
-        job.prepare(slug, language, code)?;
+        job.prepare(slug, code)?;
         if language == "golang" {
             job.deadline = Instant::now() + TIMEOUT;
         }
@@ -347,7 +371,6 @@ impl<'a, D: AsRef<std::path::Path>> Job<'a, D> {
     pub(super) fn solve(
         &mut self,
         slug: &str,
-        language: &str,
         index: usize,
         args: &[String],
     ) -> Result<(String, String), Failure> {
@@ -357,7 +380,7 @@ impl<'a, D: AsRef<std::path::Path>> Job<'a, D> {
             .write(true)
             .create_new(true)
             .open(&path)?;
-        let mut cmd = if language == "python3" {
+        let mut cmd = if self.language == "python3" {
             let mut python = Command::new("python3");
             python.args(["-I", "-S", "-B", "main.py"]);
             python
@@ -365,7 +388,7 @@ impl<'a, D: AsRef<std::path::Path>> Job<'a, D> {
             Command::new(self.dir.as_ref().join("solve"))
         };
         cmd.arg(&path);
-        if language == "python3" {
+        if self.language == "python3" {
             cmd.arg(slug);
         }
         cmd.args(args);
@@ -374,11 +397,7 @@ impl<'a, D: AsRef<std::path::Path>> Job<'a, D> {
         answer
             .take(self.remaining + 1)
             .read_to_end(&mut actual_bytes)?;
-        self.remaining = self
-            .remaining
-            .checked_sub(actual_bytes.len() as u64)
-            .ok_or_else(|| Failure("output_limit", "Local output exceeded 32 KiB".into()))?;
-        let actual = String::from_utf8_lossy(&actual_bytes).into_owned();
+        let actual = self.take_text(&actual_bytes)?;
 
         Ok((actual, stdout))
     }

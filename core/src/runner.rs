@@ -5,11 +5,16 @@ use std::sync::atomic::AtomicBool;
 
 mod cases;
 mod execution;
+// The standalone worker is compiled by rustc. Exercise its procfs checks in
+// the host test suite as well, including states Docker normally prevents.
+#[cfg(test)]
+mod limits;
 mod sandbox;
 mod wire;
 pub(crate) use cases::validate_cases;
 use cases::{Case, parse_cases};
 use execution::{Failure, Job, OUTPUT_LIMIT};
+pub(crate) use sandbox::ATTEMPT_LIMIT;
 pub use sandbox::sandbox_build_command;
 
 fn terminate(child: &mut Child) {
@@ -73,7 +78,7 @@ pub(crate) fn run_with(
                 cases
                     .iter()
                     .enumerate()
-                    .map(|(i, case)| job.solve(slug, language, i, &case.args))
+                    .map(|(i, case)| job.solve(slug, i, &case.args))
                     .collect::<Result<Vec<_>, _>>()?
             }
         };

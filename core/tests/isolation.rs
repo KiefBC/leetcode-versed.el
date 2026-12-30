@@ -50,7 +50,7 @@ impl Client {
     }
 
     fn result(&mut self) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(45);
+        let deadline = Instant::now() + Duration::from_secs(50);
         loop {
             let r = self.request("attempt.status", &json!({"attemptId":"example"}));
             if r["state"] == "finished" {
@@ -102,6 +102,44 @@ fn cli_defaults_to_sandbox_and_only_local_flags_can_change_execution() {
             "{flags:?}"
         );
     }
+}
+
+#[test]
+fn go_compiler_and_program_keep_the_cpu_setting_without_leaking_other_variables() {
+    let dir = tempfile::tempdir().expect("scratch");
+    script(
+        dir.path(),
+        "go",
+        r#"set -e
+test "$GOMAXPROCS" = 2
+test -z "$PRIVATE_MARKER"
+/bin/cat > solve <<'END'
+#!/bin/sh
+set -e
+test "$GOMAXPROCS" = 2
+test -z "$PRIVATE_MARKER$GOENV$HOME$GOCACHE"
+printf '[0,1]' > "$1"
+END
+/bin/chmod +x solve"#,
+    );
+    let mut client = Client::new(
+        binary()
+            .arg("--trusted-local")
+            .env_clear()
+            .env("PATH", dir.path())
+            .env("GOMAXPROCS", "2")
+            .env("PRIVATE_MARKER", "redacted"),
+    );
+    client.initialize();
+    client.request(
+        "attempt.start",
+        &json!({
+            "attemptId":"example", "slug":"two-sum", "language":"golang",
+            "code":"func twoSum() {}", "operation":"run", "input":"[2,7]\n9"
+        }),
+    );
+    let result = client.result();
+    assert_eq!(result["verdict"], "accepted", "{result}");
 }
 
 #[test]
@@ -179,6 +217,10 @@ fn unresponsive_runtime_cannot_block_the_editor_or_lose_cancellation() {
 }
 
 fn test_docker(response: &[u8], inspect: &str) -> (Value, tempfile::TempDir) {
+    test_docker_exit(response, inspect, 0)
+}
+
+fn test_docker_exit(response: &[u8], inspect: &str, exit: u8) -> (Value, tempfile::TempDir) {
     let dir = tempfile::tempdir().expect("fake runtime");
     let log = dir.path().join("args");
     let data = dir.path().join("reply");
@@ -190,7 +232,7 @@ fn test_docker(response: &[u8], inspect: &str) -> (Value, tempfile::TempDir) {
             r#"echo "$@" >> '{}'
 case "$*" in
   *"image inspect"*) echo '{}' ;;
-  *"run "*) /bin/cat '{}';;
+  *"run "*) /bin/cat '{}'; exit {exit};;
   *) exit 1;;
 esac"#,
             log.display(),
@@ -216,8 +258,29 @@ fn image() -> String {
     format!(
         "{} linux {}",
         image_id(),
-        json!({"Labels":{"org.leetcode-versed.worker":"v1"}})
+        json!({"Labels":{"org.leetcode-versed.worker":"v2"}})
     )
+}
+
+#[test]
+fn docker_run_distinguishes_worker_exit_from_an_unavailable_engine() {
+    for (exit, verdict, message) in [
+        (124, "timeout", "time limit"),
+        (137, "runtime_error", "memory"),
+        (125, "unavailable", "Docker"),
+        (126, "unavailable", "make sandbox"),
+        (127, "unavailable", "make sandbox"),
+    ] {
+        let (result, _) = test_docker_exit(b"", &image(), exit);
+        assert_eq!(result["verdict"], verdict, "{result}");
+        assert!(
+            result["message"]
+                .as_str()
+                .is_some_and(|s| s.contains(message)),
+            "{result}"
+        );
+        assert_eq!(result["progress"]["solved"], false);
+    }
 }
 
 #[test]
@@ -234,6 +297,7 @@ fn sandbox_receives_only_data_via_stdin_and_host_grades_the_answers() {
         "--interactive",
         "--read-only",
         "--network=none",
+        "--cgroupns=private",
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges=true",
         "--user=65534:65534",
@@ -247,7 +311,7 @@ fn sandbox_receives_only_data_via_stdin_and_host_grades_the_answers() {
         "--log-driver=none",
         "--no-healthcheck",
         "--entrypoint=/usr/bin/timeout",
-        "--signal=KILL 36 /usr/local/bin/versed-worker",
+        "--kill-after=1 36 /usr/local/bin/versed-worker",
         "--host=unix:///local/synthetic.sock",
         &image_id(),
     ] {
@@ -293,9 +357,9 @@ fn untrusted_or_incompatible_image_is_rejected_before_run() {
         format!(
             "{} linux {}",
             image_id(),
-            json!({"Labels":{"org.leetcode-versed.worker":"v1"},"Volumes":{"/home":{}}})
+            json!({"Labels":{"org.leetcode-versed.worker":"v2"},"Volumes":{"/home":{}}})
         ),
-        image().replace("v1", "v0"),
+        image().replace("v2", "v1"),
         image().replace(" linux ", " windows "),
         image().replace(&image_id(), "latest"),
     ] {
@@ -352,6 +416,8 @@ echo "$@" > '{}'
     let dockerfile = std::fs::read_to_string(recipe).expect("Dockerfile on stdin");
     assert!(dockerfile.contains("FROM ubuntu:24.04@sha256:"));
     assert!(dockerfile.contains("rustc-1.91"));
+    assert!(dockerfile.contains("LABEL org.leetcode-versed.worker=v2"));
+    assert!(dockerfile.contains("/opt/versed/limits.rs"));
     assert!(!dockerfile.contains("practice.sqlite3"));
     assert!(!dockerfile.contains("COPY ."));
     assert!(!dockerfile.contains("/Users/"));
@@ -418,6 +484,7 @@ fn docker_blocks_host_access_at_compile_and_run_time() {
         import os, socket
         assert 'VERS_TEST_ONLY' not in os.environ
         assert os.geteuid() == 65534
+        assert os.getegid() == 65534
         assert not os.path.exists({marker:?})
         assert not os.path.exists('/var/run/docker.sock')
         assert os.statvfs('/').f_flag & os.ST_RDONLY
@@ -527,11 +594,42 @@ fn docker_reaps_after_cancel_disconnect_and_core_crash() {
 
 #[test]
 #[ignore = "requires local Docker. Run make test-sandbox"]
+fn docker_go_build_and_runtime_use_the_worker_cpu_budget() {
+    let mut client = Client::new(&mut binary());
+    client.initialize();
+    let code = r#"package main
+import ("fmt"; "os"; "runtime")
+func twoSum(nums []int, target int) []int {
+    fmt.Print(os.Getenv("GOMAXPROCS"), "/", runtime.GOMAXPROCS(0))
+    return []int{0,1}
+}"#;
+    client.request(
+        "attempt.start",
+        &json!({
+            "attemptId":"example", "slug":"two-sum", "language":"golang",
+            "code":code, "operation":"run", "input":"[2,7]\n9"
+        }),
+    );
+    let result = client.result();
+    assert_eq!(result["verdict"], "accepted", "{result}");
+    assert_eq!(result["cases"][0]["stdout"], "2/2");
+}
+
+#[test]
+#[ignore = "requires local Docker. Run make test-sandbox"]
 fn docker_propagates_program_errors_and_limits_output() {
     for (body, expected) in [
         ("return [0,0]", "wrong_answer"),
         ("raise ValueError('test')", "runtime_error"),
         ("print('a'*40000)", "output_limit"),
+        (
+            "import os; os.write(1, b'a'*32768); os._exit(7)",
+            "runtime_error",
+        ),
+        (
+            "import os; os.write(1, b'\\xff'*11000); return [0,1]",
+            "output_limit",
+        ),
         ("if x = 1: pass", "compile_error"),
         ("import time; time.sleep(30)", "timeout"),
     ] {
@@ -542,6 +640,14 @@ fn docker_propagates_program_errors_and_limits_output() {
         ));
         let result = client.result();
         assert_eq!(result["verdict"], expected, "{result}");
+        if body.contains("os._exit") {
+            let message = result["message"].as_str().expect("exit diagnostic");
+            assert!(
+                message.len() <= 32 * 1024
+                    && message.lines().next().is_some_and(|s| s.ends_with('7'))
+                    && message.contains("truncated")
+            );
+        }
         assert_eq!(result["progress"]["solved"], false);
     }
 }
@@ -551,9 +657,13 @@ fn docker_propagates_program_errors_and_limits_output() {
 fn docker_worker_refuses_incomplete_limits_before_reading_drafts() {
     // A Docker daemon can ignore unsupported limits. Check the *applied*
     // sandbox inside the worker, even with no draft sent over stdin.
-    for missing in [
-        "--cpus=2",
-        "--tmpfs=/tmp:rw,exec,nosuid,nodev,mode=1777,size=384m",
+    for (setting, replacement) in [
+        ("--cpus=2", None),
+        (
+            "--tmpfs=/tmp:rw,exec,nosuid,nodev,mode=1777,size=384m",
+            None,
+        ),
+        ("--user=65534:65534", Some("--user=65534:65533")),
     ] {
         let args = [
             "run",
@@ -561,6 +671,7 @@ fn docker_worker_refuses_incomplete_limits_before_reading_drafts() {
             "--pull=never",
             "--read-only",
             "--network=none",
+            "--cgroupns=private",
             "--user=65534:65534",
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges=true",
@@ -573,10 +684,16 @@ fn docker_worker_refuses_incomplete_limits_before_reading_drafts() {
             concat!("leetcode-versed-worker:", env!("CARGO_PKG_VERSION")),
         ];
         let output = Command::new("docker")
-            .args(args.into_iter().filter(|arg| *arg != missing))
+            .args(args.into_iter().filter_map(|arg| {
+                if arg == setting {
+                    replacement
+                } else {
+                    Some(arg)
+                }
+            }))
             .output()
             .expect("check incomplete limits");
-        assert_eq!(output.stdout.first(), Some(&5), "{missing} - {output:?}");
+        assert_eq!(output.stdout.first(), Some(&5), "{setting} - {output:?}");
         assert!(String::from_utf8_lossy(&output.stdout).contains("isolation"));
     }
 }

@@ -26,7 +26,8 @@ Runs, progress lookups and repeat status checks never trigger this hook.")
   notify deadline timer token method)
 
 (defconst leetcode-versed--results-name "*Versed Results*")
-(defconst leetcode-versed--poll-timeout 45)
+(defconst leetcode-versed--poll-timeout 50
+  "Allow the core's 45-second attempt deadline plus a final status poll.")
 (defvar leetcode-versed--active-attempts nil
   "Attempts still being polled, including those no longer displayed.")
 
@@ -386,8 +387,10 @@ This works without a running core and never opens a URL or submits code."
         (user-error "Emacs filtered the draft. Clipboard unchanged")))
     (if (if bridge
             (condition-case nil (progn (funcall bridge text) t) (error nil))
-          (when-let* ((cmd (leetcode-versed--terminal-clipboard)))
-            (leetcode-versed--send-clipboard text cmd)))
+          ;; A nil cut function explicitly disables interprogram transfers.
+          (and (eq interprogram-cut-function 'gui-select-text)
+               (when-let* ((cmd (leetcode-versed--terminal-clipboard)))
+                 (leetcode-versed--send-clipboard text cmd))))
         (message "Copied %s (%s) for manual paste · C-c C-w opens the problem"
                  (or linked (frame-parameter nil 'leetcode-versed-slug))
                  (or (plist-get leetcode-versed--linked-draft :language)

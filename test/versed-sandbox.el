@@ -39,7 +39,7 @@
               (let ((attempt (frame-parameter nil 'leetcode-versed-attempt)))
                 (should (and attempt (not (eq previous attempt))))
                 (versed-release-smoke--wait
-                 (lambda () (not (leetcode-versed--attempt-deadline attempt))) 50)))
+                 (lambda () (not (leetcode-versed--attempt-deadline attempt))) 55)))
             (let ((progress (versed-release-smoke--rpc "progress.get" '(:slug "two-sum"))))
               (should (= 1 (plist-get progress :runs)))
               (if (equal binding "C-c C-t")

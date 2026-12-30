@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use serde_json::{Value, json};
@@ -22,7 +22,6 @@ use crate::{
 
 const MAX_CONCURRENT: usize = 2;
 const MAX_RECENT: usize = 8;
-const DEADLINE: Duration = Duration::from_secs(40);
 const STORAGE: Fault = Fault(-32010, "Cannot access local practice database");
 
 impl From<rusqlite::Error> for Fault {
@@ -257,7 +256,7 @@ impl Attempts {
         {
             let terminal = if cancel {
                 Some("cancelled")
-            } else if job.started.elapsed() >= DEADLINE {
+            } else if job.started.elapsed() >= runner::ATTEMPT_LIMIT {
                 Some("timeout")
             } else {
                 None
@@ -312,6 +311,7 @@ impl Drop for Attempts {
 mod tests {
     use super::*;
     use rusqlite::Connection;
+    use std::time::Duration;
 
     #[test]
     fn another_editor_cannot_cancel_or_replay_a_live_attempt() -> Result<(), Fault> {

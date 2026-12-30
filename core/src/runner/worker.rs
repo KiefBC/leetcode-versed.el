@@ -1,6 +1,7 @@
 //! Standalone Linux worker built using rustc and std. No editor, RPC, SQLite,
 //! saved solutions, grading logic or expected answers are linked into it.
 mod execution;
+mod limits;
 mod wire;
 use execution::{Failure, Job};
 use std::io::{self, Read, Write};
@@ -29,7 +30,7 @@ fn run(mut data: &[u8]) -> Result<Vec<u8>, Failure> {
             .split('\0')
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let (answer, stdout) = job.solve(slug, lang, count, &args)?;
+        let (answer, stdout) = job.solve(slug, count, &args)?;
         wire::field(&mut reply, &answer)?;
         wire::field(&mut reply, &stdout)?;
         count += 1;
@@ -39,48 +40,18 @@ fn run(mut data: &[u8]) -> Result<Vec<u8>, Failure> {
 
 fn verify_limits() -> io::Result<()> {
     let status = fs::read_to_string("/proc/self/status")?;
-    let setting = |name: &str| {
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix(name))
-            .map(str::trim)
-    };
+    let cgroup = fs::read_to_string("/proc/self/cgroup")?;
+    let mounts = fs::read_to_string("/proc/self/mounts")?;
+    if !limits::isolated(&status, &cgroup, &mounts) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     let read = |name: &str| fs::read_to_string(format!("/sys/fs/cgroup/{name}"));
     let limit = |name: &str| read(name).ok()?.trim().parse::<u64>().ok();
     let cpu = read("cpu.max")?;
     let quota = cpu.trim().split_once(' ').and_then(|(limit, period)| {
         Some((limit.parse::<u64>().ok()?, period.parse::<u64>().ok()?))
     });
-    let mounts = fs::read_to_string("/proc/mounts")?;
-    let mount = |path: &str| {
-        mounts.lines().find_map(|line| {
-            let mut fields = line.split_whitespace();
-            if fields.nth(1)? != path {
-                return None;
-            }
-            Some((fields.next()?, fields.next()?))
-        })
-    };
-    let scratch = mount("/tmp").is_some_and(|(fs, opts)| {
-        fs == "tmpfs"
-            && ["nosuid", "nodev"]
-                .iter()
-                .all(|flag| opts.split(',').any(|f| f == *flag))
-            && opts.split(',').any(|f| {
-                f.strip_prefix("size=")
-                    .and_then(|size| size.strip_suffix('k'))
-                    .and_then(|n| n.parse::<u64>().ok())
-                    .is_some_and(|kib| kib > 0 && kib <= 384 * 1024)
-            })
-    });
-    if !scratch
-        || !mount("/").is_some_and(|(_, opts)| opts.split(',').any(|s| s == "ro"))
-        || !quota.is_some_and(|(max, period)| max > 0 && max <= period.saturating_mul(2))
-        || setting("Uid:").and_then(|s| s.split_whitespace().next()) != Some("65534")
-        || setting("CapEff:") != Some("0000000000000000")
-        || setting("CapBnd:") != Some("0000000000000000")
-        || setting("NoNewPrivs:") != Some("1")
-        || setting("Seccomp:") != Some("2")
+    if !quota.is_some_and(|(max, period)| max > 0 && max <= period.saturating_mul(2))
         || limit("memory.max").is_none_or(|n| n > 1024 * 1024 * 1024)
         || limit("memory.swap.max") != Some(0)
         || limit("pids.max").is_none_or(|n| n > 96)

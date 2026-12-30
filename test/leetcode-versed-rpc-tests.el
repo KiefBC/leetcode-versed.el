@@ -422,5 +422,28 @@
         (when (get-buffer "*Versed Sandbox Build*")
           (kill-buffer "*Versed Sandbox Build*"))))))
 
+(ert-deftest leetcode-versed-rpc-invalid-mode-during-initialize-fails-the-queue ()
+  (let ((leetcode-versed-execution-mode 'sandbox))
+    (leetcode-versed-test--with-core
+      (request)
+      (request)
+      (let ((initial leetcode-versed-rpc--process))
+        (setq leetcode-versed-execution-mode 'invalid)
+        (receive leetcode-versed-test--hello)
+        (should-not (process-live-p initial))
+        (should-not leetcode-versed-rpc--process)
+        (should-not leetcode-versed-rpc--queue)
+        (should-not leetcode-versed-rpc--ready)
+        (should (= (length failures) 2))
+        (should (string-search "execution" (car failures)))
+        (should (= (length sent) 1))
+        (setq leetcode-versed-execution-mode 'sandbox)
+        (request)
+        (should (= (length launched) 2))
+        (receive (leetcode-versed-test--handshake (plist-get (car sent) :id)))
+        (should leetcode-versed-rpc--ready)
+        (should (equal (plist-get (car sent) :method) "problem.get"))
+        (should (= (length failures) 2))))))
+
 (provide 'leetcode-versed-rpc-tests)
 ;;; leetcode-versed-rpc-tests.el ends here

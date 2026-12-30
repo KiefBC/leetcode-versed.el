@@ -299,7 +299,10 @@ Return (PATH . CONFIGURED-P) or signal a `user-error'."
           (not (eq tracking (process-get process 'versed-tracking-only)))
           (and tracking (vectorp methods) (cl-find "attempt.start" methods :test #'equal)))
       (leetcode-versed-rpc--close "Core tracking-only setting mismatch. Use M-x leetcode-versed-restart"))
-     ((or (not (eq policy (leetcode-versed--execution-policy)))
+     ;; A setting edited while initialize was pending can now be invalid.
+     ;; Treat that as a mismatch so every queued caller gets an error.
+     ((or (not (eq policy (condition-case nil (leetcode-versed--execution-policy)
+                            (user-error nil))))
           (not (equal (plist-get result :executionMode) (symbol-name policy))))
       (leetcode-versed-rpc--close "Core execution policy mismatch. Use M-x leetcode-versed-restart"))
      ((not (equal profile leetcode-versed-profile))
