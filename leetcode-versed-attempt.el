@@ -369,19 +369,25 @@ This works without a running core and never opens a URL or submits code."
   (let* ((linked (leetcode-versed--linked-slug))
          (source (if linked (current-buffer) (leetcode-versed--copy-source)))
          (text (leetcode-versed--contents source))
-         (bridge (and interprogram-cut-function
-                      (or (display-graphic-p)
-                          (not (eq interprogram-cut-function 'gui-select-text)))))
-         (interprogram-cut-function (and bridge interprogram-cut-function))
+         (bridge (and (or (display-graphic-p)
+                          (not (eq interprogram-cut-function 'gui-select-text)))
+                      interprogram-cut-function))
          (select-enable-clipboard t)
          (select-enable-primary nil)
          (save-interprogram-paste-before-kill nil))
     (when (string-blank-p text)
       (user-error "This solution is empty"))
-    (kill-new text)
-    (if (or bridge
-            (when-let* ((cmd (leetcode-versed--terminal-clipboard)))
-              (leetcode-versed--send-clipboard text cmd)))
+    ;; Let Emacs apply the user's kill filter first. A rejected or rewritten
+    ;; draft must never go to a second clipboard backend in its original form.
+    (let* (approved
+           (interprogram-cut-function (lambda (value) (setq approved (equal text value)))))
+      (kill-new (copy-sequence text))
+      (unless approved
+        (user-error "Emacs filtered the draft. Clipboard unchanged")))
+    (if (if bridge
+            (condition-case nil (progn (funcall bridge text) t) (error nil))
+          (when-let* ((cmd (leetcode-versed--terminal-clipboard)))
+            (leetcode-versed--send-clipboard text cmd)))
         (message "Copied %s (%s) for manual paste · C-c C-w opens the problem"
                  (or linked (frame-parameter nil 'leetcode-versed-slug))
                  (or (plist-get leetcode-versed--linked-draft :language)

@@ -858,5 +858,52 @@
       (leetcode-versed-stop)
       (delete-directory root t))))
 
+(ert-deftest leetcode-versed-draft-rejects-unrelated-scratch-or-renamed-owner ()
+  (let* ((occupied (generate-new-buffer "*Versed unrelated*"))
+         (name (generate-new-buffer-name "*Versed original*"))
+         (other (generate-new-buffer-name "*Versed other*"))
+         owned)
+    (unwind-protect
+        (progn
+          (with-current-buffer occupied (insert "private notes"))
+          (should-error (leetcode-versed--draft (buffer-name occupied) "Header" "starter")
+                        :type 'user-error)
+          (with-current-buffer occupied
+            (should-not leetcode-versed-workspace-mode)
+            (should (equal (buffer-string) "private notes")))
+          (setq owned (leetcode-versed--visit-draft name "first" nil nil))
+          (should (eq owned (leetcode-versed--visit-draft name "second" nil nil)))
+          (with-current-buffer owned (rename-buffer other))
+          (should-error (leetcode-versed--visit-draft other "second" nil nil)
+                        :type 'user-error)
+          (with-current-buffer owned (should (equal (buffer-string) "first"))))
+      (kill-buffer occupied)
+      (when (buffer-live-p owned) (kill-buffer owned)))))
+
+(ert-deftest leetcode-versed-draft-rejects-linked-profile-and-solution-paths ()
+  (let* ((root (make-temp-file "versed-draft-" t))
+         (leetcode-versed-solution-directory root)
+         (profile (expand-file-name "profile-local" root))
+         (original (expand-file-name "original" root))
+         (file (expand-file-name "problem.rs" profile)))
+    (unwind-protect
+        (progn
+          (make-directory original)
+          (make-symbolic-link original profile)
+          (should-error (leetcode-versed--solution-file "local" "problem" "rs")
+                        :type 'user-error)
+          (delete-file profile)
+          (make-directory profile)
+          (make-symbolic-link (expand-file-name "other.rs" original) file)
+          (should-error (leetcode-versed--visit-draft "test" "starter" "rust" file)
+                        :type 'user-error)
+          (should-not (find-buffer-visiting file))
+          (delete-file file)
+          (make-directory file)
+          (should-error (leetcode-versed--visit-draft "test" "starter" "rust" file)
+                        :type 'user-error))
+      (when-let* ((buffer (find-buffer-visiting file))) (kill-buffer buffer))
+      (delete-directory root t))))
+
 (provide 'leetcode-versed-tests)
 ;;; leetcode-versed-tests.el ends here

@@ -164,21 +164,36 @@ save a draft.  Opening an exercise never saves or replaces solution text."
       ;; Escape capitals so Alice and alice stay separate on case-folding disks.
       (let* ((key (replace-regexp-in-string "[A-Z]" (lambda (s) (concat "~" s)) profile t))
              (directory (expand-file-name (concat "profile-" key) root)))
+        (when (file-symlink-p directory)
+          (user-error "Refusing a symlink in the draft profile path"))
         (make-directory directory t)
         (expand-file-name (concat slug "." suffix) directory)))))
+
+(defvar-local leetcode-versed--scratch-draft nil
+  "Original buffer and name of a Versed scratch draft.")
+(put 'leetcode-versed--scratch-draft 'permanent-local t)
 
 (defun leetcode-versed--visit-draft (name text language file)
   "Visit FILE or use scratch NAME, seeding only new drafts with TEXT.
 Apply LANGUAGE without resetting existing edits or point."
+  (when (and file (or (file-symlink-p file)
+                      (and (file-exists-p file) (not (file-regular-p file)))))
+    (user-error "Draft must be a regular file, without symlinks"))
   (let* ((live (if file (find-buffer-visiting file) (get-buffer name)))
-         (exists (and file (or (file-exists-p file) (file-symlink-p file))))
+         (exists (and file (file-exists-p file)))
          (enable-local-eval nil)
          (enable-local-variables :safe)
          (buffer (or live (if file (find-file-noselect file) (get-buffer-create name)))))
     (with-current-buffer buffer
+      (when (and live (not file)
+                 (or buffer-file-name
+                     (not (equal leetcode-versed--scratch-draft (cons buffer name)))))
+        (user-error "Buffer %s already exists. Rename it before opening this draft" name))
       (unless live
         (when (and language (or (not file) (eq major-mode 'fundamental-mode)))
           (leetcode-versed--code-mode language))
+        (unless file
+          (setq-local leetcode-versed--scratch-draft (cons buffer name)))
         (unless (or exists (> (buffer-size) 0))
           (insert text)
           (goto-char (point-min))

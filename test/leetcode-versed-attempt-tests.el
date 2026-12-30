@@ -420,5 +420,35 @@
           (set-frame-parameter nil 'leetcode-versed-attempt nil)
           (should-error (leetcode-versed-open-on-site) :type 'user-error))))))
 
+(ert-deftest leetcode-versed-copy-honors-kill-filters-without-sending-original ()
+  (leetcode-versed-test--attempt
+    (let ((kill-ring nil) (kill-ring-yank-pointer nil)
+          (interprogram-cut-function nil)
+          (process-environment nil)
+          (kill-do-not-save-duplicates t)
+          sent)
+      (cl-letf (((symbol-function 'leetcode-versed--terminal-clipboard)
+                 (lambda () '("fake-clipboard")))
+                ((symbol-function 'leetcode-versed--send-clipboard)
+                 (lambda (text _) (push text sent))))
+        (dolist (filter (list (lambda (_) nil) (lambda (_) "redacted")))
+          (let ((kill-transform-function filter))
+            (should-error (leetcode-versed-copy-solution) :type 'user-error)))
+        (should-not sent)
+        (should-not requests)))))
+
+(ert-deftest leetcode-versed-copy-bridge-error-retains-kill-ring-only ()
+  (leetcode-versed-test--attempt
+    (let* ((kill-ring nil) (kill-ring-yank-pointer nil) attempts
+           (interprogram-cut-function (lambda (text)
+                                        (push text attempts)
+                                        (error "Synthetic bridge failure"))))
+      (cl-letf (((symbol-function 'leetcode-versed--terminal-clipboard)
+                 (lambda () (ert-fail "Do not bypass the selected clipboard backend"))))
+        (should (string-match-p "kill ring only" (leetcode-versed-copy-solution)))
+        (should (equal kill-ring '("draft")))
+        (should (equal attempts '("draft")))
+        (should-not requests)))))
+
 (provide 'leetcode-versed-attempt-tests)
 ;;; leetcode-versed-attempt-tests.el ends here

@@ -276,7 +276,7 @@
     (leetcode-versed-learning-test--with-view leetcode-versed-learning-test--linked
       (let ((library (current-buffer)) (initial requests))
         (should (eq (key-binding (kbd "e")) #'leetcode-versed-edit-linked-draft))
-        (cl-letf (((symbol-function 'completing-read) (lambda (&rest _) "python3")))
+        (let ((completing-read-function (lambda (&rest _) "python3")))
           (call-interactively (key-binding (kbd "e"))))
         (with-current-buffer (window-buffer)
           (should (derived-mode-p 'python-mode))

@@ -481,13 +481,9 @@ C-c C-y copies the full draft.  Only the website can judge this problem."
            (file (and base (expand-file-name (concat "linked." (file-name-nondirectory base))
                                             (file-name-directory base))))
            (name (format "*Versed linked %s · %s · %s*" profile slug language)))
-      (when (and file (or (file-symlink-p file)
-                          (file-symlink-p (directory-file-name (file-name-directory file)))))
-        (user-error "Refusing a symlink in the linked draft path"))
       (let ((buffer (leetcode-versed--visit-draft name "" language file)))
         (with-current-buffer buffer
-          (when (or leetcode-versed--draft-owner
-                    (and (not file) buffer-file-name))
+          (when leetcode-versed--draft-owner
             (user-error "This buffer already belongs to a different draft"))
           (setq-local leetcode-versed--linked-draft
                       (list :profile profile :slug slug :language language
