@@ -1,0 +1,22 @@
+{
+  "id": 49,
+  "slug": "group-anagrams",
+  "title": "Group Anagrams",
+  "difficulty": "Medium",
+  "topics": ["Hash Maps", "Strings"],
+  "description": "Group words that have the same letters with the same counts. Keep repeated words. The groups and the words within each group may be returned in any order.\n\nEnter one JSON array of 1 to 1,000 words per line. Each word has 0 to 100 lowercase ASCII letters. Keep total output under 32 KiB across all cases.",
+  "starterCode": {
+    "rust": "impl Solution {\n    pub fn group_anagrams(strs: Vec<String>) -> Vec<Vec<String>> {\n        todo!()\n    }\n}\n",
+    "python3": "class Solution:\n    def groupAnagrams(self, strs: List[str]) -> List[List[str]]:\n        pass\n",
+    "golang": "func groupAnagrams(strs []string) [][]string {\n\tpanic(\"TODO\")\n}\n"
+  },
+  "testInput": "[\"tea\",\"bat\",\"eat\",\"ate\",\"tab\",\"sun\"]",
+  "expectedOutput": "[[\"tea\",\"eat\",\"ate\"],[\"bat\",\"tab\"],[\"sun\"]]",
+  "suite": [
+    "[\"eat\",\"tea\",\"tan\",\"ate\",\"nat\",\"bat\"]",
+    "[\"\"]",
+    "[\"a\"]",
+    "[\"ab\",\"ab\",\"ba\",\"aab\",\"abb\"]",
+    "[\"\",\"b\",\"\",\"a\"]"
+  ]
+}

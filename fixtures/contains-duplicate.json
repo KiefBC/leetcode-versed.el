@@ -1,0 +1,23 @@
+{
+  "id": 217,
+  "slug": "contains-duplicate",
+  "title": "Contains Duplicate",
+  "difficulty": "Easy",
+  "topics": ["Arrays", "Hash Maps"],
+  "description": "Decide whether any value occurs more than once. Return true for a repeat, or false if all the numbers are distinct.\n\nEnter one JSON array of 1 to 10,000 signed 32-bit integers per line.",
+  "starterCode": {
+    "rust": "impl Solution {\n    pub fn contains_duplicate(nums: Vec<i32>) -> bool {\n        todo!()\n    }\n}\n",
+    "python3": "class Solution:\n    def containsDuplicate(self, nums: List[int]) -> bool:\n        pass\n",
+    "golang": "func containsDuplicate(nums []int) bool {\n\tpanic(\"TODO\")\n}\n"
+  },
+  "testInput": "[4,1,2,4]",
+  "expectedOutput": "true",
+  "suite": [
+    "[1,2,3,1]",
+    "[1,2,3,4]",
+    "[0]",
+    "[4,4]",
+    "[-1,0,2,-1]",
+    "[-1,0,1]"
+  ]
+}

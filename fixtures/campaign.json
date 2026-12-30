@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "versed-foundations",
+  "title": "Versed Foundations",
+  "levels": [
+    {
+      "id": "arrays",
+      "title": "Arrays",
+      "requires": [],
+      "problems": ["contains-duplicate", "two-sum"]
+    },
+    {
+      "id": "hash-maps",
+      "title": "Hash maps",
+      "requires": ["arrays"],
+      "problems": ["valid-anagram"]
+    },
+    {
+      "id": "stacks",
+      "title": "Stacks",
+      "requires": ["arrays"],
+      "problems": ["valid-parentheses"]
+    },
+    {
+      "id": "checkpoint",
+      "title": "Checkpoint",
+      "requires": ["hash-maps", "stacks"],
+      "problems": ["group-anagrams"]
+    }
+  ]
+}

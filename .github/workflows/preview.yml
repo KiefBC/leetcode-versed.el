@@ -1,0 +1,96 @@
+name: Verify offline preview
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    env:
+      RUSTUP_TOOLCHAIN: 1.98.0
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install command-line Emacs
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install emacs
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends emacs-nox elpa-evil
+          fi
+      - name: Test the source build
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          rustc --version
+          emacs --version
+          python3 --version
+          go version
+          make lint
+          make test
+      - name: Test with Evil enabled
+        if: runner.os == 'Linux'
+        run: |
+          elpa=/usr/share/emacs/site-lisp/elpa
+          evil=$(find "$elpa" -name evil.el -print -quit)
+          goto_chg=$(find "$elpa" -name goto-chg.el -print -quit)
+          test -n "$evil" && test -n "$goto_chg"
+          make test-evil EVIL_LOAD_PATH="${evil%/*}:${goto_chg%/*}"
+      - name: Verify the packaged installation
+        run: VERSED_DIST="$RUNNER_TEMP/verified" make verify-release
+      - name: Check reproducible archives
+        run: |
+          VERSED_DIST="$RUNNER_TEMP/repeated" make release
+          diff -r "$RUNNER_TEMP/verified" "$RUNNER_TEMP/repeated"
+      - name: Check sandbox isolation and the installed editor
+        if: runner.os == 'Linux'
+        run: |
+          make test-sandbox
+          VERSED_DIST="$RUNNER_TEMP/verified" sh packaging/distribution.sh verify-sandbox
+      - name: Retain the verified preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: leetcode-versed-preview-${{ matrix.os }}-${{ runner.arch }}
+          path: ${{ runner.temp }}/verified/*
+          if-no-files-found: error
+          retention-days: 14
+
+  collect:
+    needs: preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: leetcode-versed-preview-*
+          path: ${{ runner.temp }}/platforms
+          merge-multiple: false
+      - name: Verify and combine the two platform previews
+        run: |
+          platforms=("$RUNNER_TEMP"/platforms/*)
+          test "${#platforms[@]}" -eq 2
+          python3 -I packaging/archives.py combine "$RUNNER_TEMP/combined" "${platforms[@]}"
+          cd "$RUNNER_TEMP/combined"
+          sha256sum --check --strict SHA256SUMS
+      - name: Retain one shared Lisp archive and the platform bundles
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: leetcode-versed-combined
+          path: ${{ runner.temp }}/combined/*
+          if-no-files-found: error
+          retention-days: 14

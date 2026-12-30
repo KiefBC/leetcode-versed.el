@@ -1,0 +1,25 @@
+# Compiled
+*.elc
+
+# Packaging
+.cask
+
+# Backup files
+*~
+
+# Undo-tree save-files
+*.~undo-tree
+
+# Keep local experiments, generated files and personal practice data private.
+test-account
+test.el
+*.graphql
+*.http
+.DS_Store
+.env
+__pycache__/
+*.sqlite3
+*.sqlite3-*
+
+# Rust build output
+/core/target/

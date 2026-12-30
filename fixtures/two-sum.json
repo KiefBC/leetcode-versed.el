@@ -1,0 +1,23 @@
+{
+  "id": 1,
+  "slug": "two-sum",
+  "title": "Two Sum",
+  "difficulty": "Easy",
+  "topics": ["Arrays", "Hash Maps"],
+  "description": "Find two numbers in nums that add up to target. Return their zero-based indices in either order.\n\nExactly one pair works — use each position at most once.",
+  "starterCode": {
+    "rust": "impl Solution {\n    pub fn two_sum(nums: Vec<i32>, target: i32) -> Vec<i32> {\n        todo!()\n    }\n}\n",
+    "python3": "class Solution:\n    def twoSum(self, nums: List[int], target: int) -> List[int]:\n        pass\n",
+    "golang": "func twoSum(nums []int, target int) []int {\n\tpanic(\"TODO\")\n}\n"
+  },
+  "testInput": "[2,7,11,15]\n9",
+  "expectedOutput": "[0,1]",
+  "suite": [
+    "[2,7,11,15]\n9",
+    "[3,2,4]\n6",
+    "[3,3]\n6",
+    "[-6,1,2,-2]\n-8",
+    "[0,4,0]\n0",
+    "[-5,11,8,1,3]\n4"
+  ]
+}
